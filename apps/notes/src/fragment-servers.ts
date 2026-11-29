@@ -48,6 +48,25 @@ export async function readLaunchConfig(base: URL): Promise<LaunchConfig> {
   return (await response.json()) as LaunchConfig;
 }
 
+/**
+ * Under a launch configuration other than `browser`, drops the router ServiceWorker a `browser`
+ * launch left in this origin (statewalker/statewalker-platform#89): it would answer `/fragments/…`
+ * itself, with 503 "the project has no tab running it". Resolves true when that worker controls
+ * this page, which then has to load again, uncontrolled.
+ */
+export async function dropFragmentsServiceWorker(base: URL): Promise<boolean> {
+  const registration = await navigator.serviceWorker?.getRegistration(base.href);
+  const worker = registration?.active ?? registration?.waiting ?? registration?.installing;
+  if (
+    !registration ||
+    !worker ||
+    new URL(worker.scriptURL).pathname !== new URL("fragments-sw.js", base).pathname
+  )
+    return false;
+  await registration.unregister();
+  return navigator.serviceWorker.controller !== null;
+}
+
 export interface FragmentServers {
   readonly pool: FragmentTabs;
   /** The archive whose server half the pool runs for `id`, or undefined. */

@@ -18,7 +18,7 @@ import { WorkbenchView } from "@statewalker/system.workbench/client";
 import { createRoot } from "react-dom/client";
 import application from "../application.json" with { type: "json" };
 import { boot } from "./boot.js";
-import { readLaunchConfig } from "./fragment-servers.js";
+import { dropFragmentsServiceWorker, readLaunchConfig } from "./fragment-servers.js";
 import { createPlacement, type FragmentRoute, type Placement, ROUTES_KEY } from "./placement.js";
 import { bindLayoutToUrl } from "./url-layout.js";
 
@@ -27,6 +27,11 @@ const base = new URL(".", document.baseURI);
 // CellB (`browser`), or by the server the page came from (`server`), or none.
 const launch = await readLaunchConfig(base);
 window.launch = launch;
+// A `browser` launch's ServiceWorker left in this origin would answer `/fragments/…` in its place.
+if (launch.fragments !== "browser" && (await dropFragmentsServiceWorker(base))) {
+  location.reload();
+  await new Promise<never>(() => {});
+}
 // Where each fragment's server half is served (statewalker/statewalker-root#263): the route table
 // in the profile (the boot's own storage and prefix), read before boot, so that the client halves'
 // first requests already go to the fragments' homes.

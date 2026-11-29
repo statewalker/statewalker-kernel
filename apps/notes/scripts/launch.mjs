@@ -18,8 +18,6 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { parseJsonc } from "@statewalker/kernel.core";
-import { coreServerFragments } from "./core-fragments.mjs";
 import { answerPlacement, placementOf, readPlacementRecord } from "./placement.mjs";
 import { serveStatic } from "./static-server.mjs";
 
@@ -39,6 +37,24 @@ const HOP_BY_HOP = [
   "host",
 ];
 const DIST = join(ROOT, "dist");
+const BUILD = "pnpm --filter @statewalker/notes.app... run build";
+
+// The built app and the built packages it imports (statewalker/statewalker-platform#90): without
+// them, say how to build them rather than fail on a module the build would have written.
+const notBuilt = (what) =>
+  new Error(`${what} is not built: run \`${BUILD}\` from the repository root first`);
+if (!existsSync(join(DIST, "index.html"))) fail(notBuilt("apps/notes"));
+const { parseJsonc } = await import("@statewalker/kernel.core").catch((error) =>
+  fail(error?.code === "ERR_MODULE_NOT_FOUND" ? notBuilt("@statewalker/kernel.core") : error),
+);
+const { coreServerFragments } = await import("./core-fragments.mjs");
+
+/** Run from the command line, a message and exit 1; imported (the tests), a thrown error. */
+function fail(error) {
+  if (import.meta.url !== `file://${process.argv[1]}`) throw error;
+  console.error(error.message);
+  process.exit(1);
+}
 
 /**
  * The fragments whose server halves a server host runs: the platform's core ones
