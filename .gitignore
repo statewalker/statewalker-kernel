@@ -5,3 +5,4 @@ dist-browser/
 *.log
 .DS_Store
 .wrangler/
+apps/notes/tour/
