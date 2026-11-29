@@ -11,6 +11,7 @@
     "start:browser": "node scripts/launch.mjs browser",
     "start:node": "node scripts/launch.mjs node",
     "start:wrangler": "node scripts/launch.mjs wrangler",
+    "tour": "node scripts/tour.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
