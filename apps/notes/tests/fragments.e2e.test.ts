@@ -448,3 +448,41 @@ describe.skipIf(!HAS_WRANGLER)("a wrangler launch that fails", () => {
     expect(workerd()).toBe(before);
   }, 180_000);
 });
+
+// statewalker/statewalker-platform#89: a `browser` launch leaves its router ServiceWorker in the
+// origin; a later `node` launch on the same port must reach its own server, not that worker.
+describe("a node launch after a browser launch on the same origin", () => {
+  it("reaches the node host, not the ServiceWorker the browser launch left", async () => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    page.setDefaultTimeout(20_000);
+    const first = await launch("browser");
+    const port = Number(new URL(first.url).port);
+    await page.goto(first.url);
+    await page.waitForFunction(() => window.fragmentServers !== undefined);
+    await page.evaluate(() => window.fragmentServers?.settled());
+    await page.close();
+    await first.close();
+
+    const data = mkdtempSync(join(tmpdir(), "notes-node-after-browser-"));
+    const second = await launch("node", { port, data });
+    try {
+      const again = await context.newPage();
+      again.setDefaultTimeout(20_000);
+      await again.goto(second.url);
+      await again.waitForFunction(
+        () => window.launch?.fragments === "server" && window.platform !== undefined,
+      );
+      const saved = await call(again, `fragments/${NOTES}/notes`, {
+        method: "POST",
+        body: { text: "after a browser launch" },
+      });
+      expect(saved.status, saved.text).toBe(201);
+      expect(await again.evaluate(() => navigator.serviceWorker.controller)).toBeNull();
+    } finally {
+      await context.close();
+      await second.close();
+      rmSync(data, { recursive: true, force: true });
+    }
+  }, 120_000);
+});
