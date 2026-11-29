@@ -7,7 +7,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "packages/host-jobs.node"
   },
   "exports": {

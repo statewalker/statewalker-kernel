@@ -5,9 +5,9 @@
   "type": "module",
   "description": "Node side of fragment authoring: loads a fragment.config.ts, writes the generated files beside it, packs the built folder into a content-hashed archive, and the fragment-build command.",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/packages/fragment-build.node#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages/fragment-build.node#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -15,7 +15,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "packages/fragment-build.node"
   },
   "exports": {

@@ -5,9 +5,9 @@
   "type": "module",
   "description": "Browser implementation of the @statewalker/platform.core commands — pickers, downloads, clipboard, preferences, URL-hash binding.",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/packages/platform.browser#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages/platform.browser#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -15,7 +15,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "packages/platform.browser"
   },
   "exports": {

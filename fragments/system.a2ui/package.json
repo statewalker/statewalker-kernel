@@ -5,9 +5,9 @@
   "type": "module",
   "description": "The system.a2ui core fragment: the catalog extension point, defineComponent, strict A2UI 1.0 surfaces on @a2ui/web_core, and its client half, the React renderer with surfaces that pop out into the workbench's dock.",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/fragments/system.a2ui#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/fragments/system.a2ui#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -15,7 +15,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "fragments/system.a2ui"
   },
   "exports": {

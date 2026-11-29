@@ -6,13 +6,13 @@
   "description": "json-render engine state (opaque, no @json-render dep): SpecStore adapter + spec:create/spec:patch, LayoutStore (dock-layout.json), restorePanelSpecsFromLayout, and the json:catalogs keyed slot.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "packages/render.core"
   },
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/packages/render.core#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages/render.core#readme",
   "license": "MIT",
   "exports": {
     ".": {

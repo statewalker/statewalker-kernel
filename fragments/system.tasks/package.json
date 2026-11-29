@@ -5,9 +5,9 @@
   "type": "module",
   "description": "The system.tasks core fragment: the host's durable task queue, the `task` exposure (a command served from the queue) and the `publish`, `cancel` and `job` commands.",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/fragments/system.tasks#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/fragments/system.tasks#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -15,7 +15,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "fragments/system.tasks"
   },
   "exports": {

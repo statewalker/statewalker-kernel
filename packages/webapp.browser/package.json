@@ -5,13 +5,13 @@
   "type": "module",
   "description": "Browser ServiceWorker host binding for the web-app project nature: mounts a webapp.core SiteHandler behind HostedSiteBuilder and stamps cross-origin isolation headers.",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/packages/webapp.browser#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages/webapp.browser#readme",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "packages/webapp.browser"
   },
   "exports": {

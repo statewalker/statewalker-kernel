@@ -6,13 +6,13 @@
   "description": "Mime-viewer dispatch: files:visualize + files:open commands, files:mime-renderers/mime-icons/editor-factories/indexers slots, MimeRenderer + pickMimeRenderer.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "packages/mime.core"
   },
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/packages/mime.core#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages/mime.core#readme",
   "license": "MIT",
   "exports": {
     ".": {

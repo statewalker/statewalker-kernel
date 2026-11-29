@@ -5,9 +5,9 @@
   "type": "module",
   "description": "The system.workbench core fragment: the views extension point, the workbench model (which views exist, which are open), and its client half, one dockview rendered with shadcn tokens.",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/fragments/system.workbench#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/fragments/system.workbench#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -15,7 +15,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "fragments/system.workbench"
   },
   "exports": {

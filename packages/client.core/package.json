@@ -5,9 +5,9 @@
   "type": "module",
   "description": "The platform's client API: what a fragment's client half imports (by bare specifier, shared through the shell's import map) to reach the platform, starting with the command bus.",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/packages/client.core#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages/client.core#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -15,7 +15,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "packages/client.core"
   },
   "exports": {

@@ -5,9 +5,9 @@
   "type": "module",
   "description": "The system.settings core fragment: the settings extension point (each fragment's settings as a JSON Schema), the settings model over the user's profile (values validated on write and on read, defaults from the schema, one namespace per fragment), and its client half, one settings view in the workbench.",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/fragments/system.settings#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/fragments/system.settings#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -15,7 +15,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "fragments/system.settings"
   },
   "exports": {
