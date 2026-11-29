@@ -5,9 +5,9 @@
   "type": "module",
   "description": "The system.profile core fragment: the user's profile on this device, a small key-value store of JSON values (the workbench's layouts per device mode, settings values, the kernel's fragment records) over Web Storage or memory, and the encrypted secrets vault (password and passkey unlock, a key remembered on this device).",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/fragments/system.profile#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/fragments/system.profile#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -15,7 +15,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "fragments/system.profile"
   },
   "exports": {

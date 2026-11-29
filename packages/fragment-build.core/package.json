@@ -5,9 +5,9 @@
   "type": "module",
   "description": "Fragment authoring: defineFragment for fragment.config.ts, the generator of fragment.jsonc, the aspect files, wrangler.jsonc and the OpenAPI command catalogue (commands' schemas from Zod), and content-hashed fragment archives the kernel installs with no build.",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/packages/fragment-build.core#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages/fragment-build.core#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -15,7 +15,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "packages/fragment-build.core"
   },
   "exports": {

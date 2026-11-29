@@ -5,9 +5,9 @@
   "type": "module",
   "description": "The platform kernel: fragment manifests (fragment.jsonc) validated against a versioned JSON Schema, the fragment lifecycle (installed, enabled, resolved, active or failed per aspect, removed) as membership in keyed slots, and the extension registry routing extensions to the owners of extension points.",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/packages/kernel.core#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages/kernel.core#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -15,7 +15,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "packages/kernel.core"
   },
   "exports": {

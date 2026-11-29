@@ -6,13 +6,13 @@
   "description": "Inline-content logic fragment: InlineContentSpec / InlineComponentDescriptor types and the inline-content:components slot.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "packages/inline.core"
   },
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/packages/inline.core#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages/inline.core#readme",
   "license": "MIT",
   "exports": {
     ".": {

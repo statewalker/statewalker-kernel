@@ -1,4 +1,4 @@
-# statewalker-kernel
+# statewalker-platform
 
 ## What it is
 

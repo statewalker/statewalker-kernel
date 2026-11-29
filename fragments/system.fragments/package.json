@@ -5,9 +5,9 @@
   "type": "module",
   "description": "The system.fragments core fragment: the fragment manager. What an archive asks for before the user consents (its consent summary), installs with its proposed requirements all or nothing, the installed fragments' states, enable, disable, retry and remove with or without data.",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/fragments/system.fragments#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/fragments/system.fragments#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -15,7 +15,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "fragments/system.fragments"
   },
   "exports": {

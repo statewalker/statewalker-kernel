@@ -5,9 +5,9 @@
   "type": "module",
   "description": "The system.appearance core fragment: the branding and themes extension points, the appearance model (one brand active at a time, a theme over it, light or dark), and its client half, which sets the shadcn tokens on the page and shows the brand.",
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/fragments/system.appearance#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/fragments/system.appearance#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -15,7 +15,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "fragments/system.appearance"
   },
   "exports": {

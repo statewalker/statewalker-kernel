@@ -6,13 +6,13 @@
   "description": "Settings renderer fragment: dialog, header button.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/statewalker/statewalker-kernel.git",
+    "url": "git+https://github.com/statewalker/statewalker-platform.git",
     "directory": "packages-react/settings.view.react"
   },
   "bugs": {
-    "url": "https://github.com/statewalker/statewalker-kernel/issues"
+    "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-kernel/tree/main/packages-react/settings.view.react#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages-react/settings.view.react#readme",
   "license": "MIT",
   "exports": {
     ".": {
