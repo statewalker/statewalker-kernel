@@ -14,7 +14,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const PACKAGES = resolve(ROOT, "packages");
+const PACKAGES = resolve(ROOT, "packages-attic");
 
 interface Violation {
   pkg: string;
