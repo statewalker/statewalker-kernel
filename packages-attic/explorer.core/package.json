@@ -7,12 +7,12 @@
   "bugs": {
     "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages/explorer.core#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages-attic/explorer.core#readme",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/statewalker/statewalker-platform.git",
-    "directory": "packages/explorer.core"
+    "directory": "packages-attic/explorer.core"
   },
   "exports": {
     ".": {

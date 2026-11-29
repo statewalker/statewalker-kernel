@@ -1,13 +1,13 @@
 {
-  "name": "@statewalker/platform.node",
-  "version": "0.8.0",
+  "name": "@statewalker/backbone.core",
+  "version": "0.4.2",
   "private": false,
   "type": "module",
-  "description": "Node implementation of the @statewalker/platform.core commands — filesystem-backed durable preferences.",
+  "description": "Backbone common primitives: module resolver, activation, topological sort, manifest types, vendored logger slice.",
   "bugs": {
     "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages/platform.node#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages-attic/backbone.core#readme",
   "author": {
     "name": "Mikhail Kotelnikov",
     "email": "mikhail.kotelnikov@gmail.com"
@@ -16,7 +16,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/statewalker/statewalker-platform.git",
-    "directory": "packages/platform.node"
+    "directory": "packages-attic/backbone.core"
   },
   "exports": {
     ".": {
@@ -40,16 +40,7 @@
     "lint": "biome check --write .",
     "format": "biome format --write ."
   },
-  "dependencies": {
-    "@statewalker/platform.core": "workspace:^",
-    "@statewalker/shared-commands": "catalog:",
-    "@statewalker/shared-registry": "catalog:",
-    "@statewalker/webrun-files": "catalog:",
-    "@statewalker/webrun-files-node": "catalog:",
-    "@statewalker/workspace.core": "workspace:^"
-  },
   "devDependencies": {
-    "@statewalker/webrun-files-mem": "catalog:",
     "@types/node": "catalog:",
     "rimraf": "catalog:",
     "tsdown": "catalog:",
