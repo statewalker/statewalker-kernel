@@ -34,7 +34,7 @@ function packGlobs(): string[] {
 /** Public packages under the directories that may hold publishable packages. */
 function publicPackageDirs(): string[] {
   const dirs: string[] = [];
-  for (const parent of ["packages", "packages-react", "fragments"]) {
+  for (const parent of ["packages", "packages-react", "packages-attic", "fragments"]) {
     const full = join(ROOT, parent);
     if (!existsSync(full)) continue;
     for (const entry of readdirSync(full, { withFileTypes: true })) {

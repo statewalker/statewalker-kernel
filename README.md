@@ -11,13 +11,10 @@ packages/
   kernel.core                                                fragment manifests, lifecycle and extension registry (private for now)
   client.core                                                the client API fragments' client halves import (private for now)
   fragment-build.core  fragment-build.node                   fragment.config.ts generator, content-hashed archives (private for now)
-  backbone.core      backbone.browser   backbone.node       start an app from an AppManifest
   workspace.core     workspace.browser                       Workspace, files, adapters
-  workspace-vcs.core                                         git as an opt-in project nature
-  platform.core      platform.browser   platform.node       host capabilities as commands
-  render.core  shell.core  mime.core  explorer.core          panel specs, dock, file viewers, explorer
+  platform.core      platform.browser                        host capabilities as commands
+  render.core  shell.core  mime.core                         panel specs, dock, file viewers
   inline.core  settings.core                                 inline content, settings
-  webapp.core        webapp.browser                          web-app projects served from a ServiceWorker
 packages-react/
   ui.view.react      ui.view.shadcn                          React substrate (mount, hooks), shadcn primitives
   shell.view.react   render.view.react                       the dock shell (dockview-react), json-render boundary
@@ -27,6 +24,8 @@ fragments/
   system.security                                            capabilities, grants, the Allow/Ask/Block policy (private for now)
   system.workbench                                           the views and layouts points, the workbench model, its zones and device modes (private for now)
   system.profile                                             the user's profile on the device: layouts, kernel records, the secrets vault (private for now)
+packages-attic/
+  backbone.*  explorer.core  platform.node  webapp.*  workspace-vcs.core   published, not used by the platform
 apps/
   notes                                                      the notes demo: the shell tracer, in the browser (private)
 scripts/                                                     maintenance scripts (see Reference)
@@ -80,29 +79,31 @@ inline.view.react ─┼─> inline.core, mime.core
 | [client.core](packages/client.core) | The client API a fragment's client half imports by bare specifier (shared through the shell's import map): the command bus, installed by the shell at boot. | not published yet |
 | [fragment-build.core](packages/fragment-build.core), [fragment-build.node](packages/fragment-build.node) | Fragment authoring: `defineFragment` for `fragment.config.ts`, generating `fragment.jsonc`, the aspect files, a standard `wrangler.jsonc` and the `openapi.json` command catalogue (commands' schemas from Zod, the operations `system.commands` calls); packs the built folder into a content-hashed archive the kernel installs with no build; the `fragment-build` command. | not published yet |
 | [system.security](fragments/system.security) | The core fragment that issues capabilities: declares the `capabilities` point (standing grants, system code only), issues Biscuit capabilities to agents, peers and sandboxes, and gates their command calls on the bus by deny-by-default grants and the user's Allow/Ask/Block policy, Ask suspending the call until the user answers. The user's own calls are not restricted. | not published yet |
-| [backbone.core](packages/backbone.core) | `AppManifest`, module resolution and the fragment activation loop. No dependencies. | [@statewalker/backbone.core](https://www.npmjs.com/package/@statewalker/backbone.core) |
-| [backbone.browser](packages/backbone.browser) | Browser bootstrap: bundler mode or runtime import maps with es-module-shims. | [@statewalker/backbone.browser](https://www.npmjs.com/package/@statewalker/backbone.browser) |
-| [backbone.node](packages/backbone.node) | Node bootstrap and the `backbone-start` / `backbone-watch` scripts. | [@statewalker/backbone.node](https://www.npmjs.com/package/@statewalker/backbone.node) |
+| [backbone.core](packages-attic/backbone.core) | `AppManifest`, module resolution and the fragment activation loop. No dependencies. | [@statewalker/backbone.core](https://www.npmjs.com/package/@statewalker/backbone.core) |
+| [backbone.browser](packages-attic/backbone.browser) | Browser bootstrap: bundler mode or runtime import maps with es-module-shims. | [@statewalker/backbone.browser](https://www.npmjs.com/package/@statewalker/backbone.browser) |
+| [backbone.node](packages-attic/backbone.node) | Node bootstrap and the `backbone-start` / `backbone-watch` scripts. | [@statewalker/backbone.node](https://www.npmjs.com/package/@statewalker/backbone.node) |
 | [workspace.core](packages/workspace.core) | The `Workspace`: files, projects, adapters, logging. | [@statewalker/workspace.core](https://www.npmjs.com/package/@statewalker/workspace.core) |
 | [workspace.browser](packages/workspace.browser) | Opens a browser directory as the workspace and keeps it across reloads. | [@statewalker/workspace.browser](https://www.npmjs.com/package/@statewalker/workspace.browser) |
-| [workspace-vcs.core](packages/workspace-vcs.core) | Git for a workspace project: init, add, commit, log, status, HTTP remotes. | [@statewalker/workspace-vcs.core](https://www.npmjs.com/package/@statewalker/workspace-vcs.core) |
+| [workspace-vcs.core](packages-attic/workspace-vcs.core) | Git for a workspace project: init, add, commit, log, status, HTTP remotes. | [@statewalker/workspace-vcs.core](https://www.npmjs.com/package/@statewalker/workspace-vcs.core) |
 | [platform.core](packages/platform.core) | Host capabilities (pickers, downloads, clipboard, preferences, URL state) as command declarations. | [@statewalker/platform.core](https://www.npmjs.com/package/@statewalker/platform.core) |
 | [platform.browser](packages/platform.browser) | Browser handlers for the platform commands. | [@statewalker/platform.browser](https://www.npmjs.com/package/@statewalker/platform.browser) |
-| [platform.node](packages/platform.node) | Node handlers for the preference commands. | [@statewalker/platform.node](https://www.npmjs.com/package/@statewalker/platform.node) |
+| [platform.node](packages-attic/platform.node) | Node handlers for the preference commands. | [@statewalker/platform.node](https://www.npmjs.com/package/@statewalker/platform.node) |
 | [render.core](packages/render.core) | Panel spec store, saved dock layout, renderer catalogs. | [@statewalker/render.core](https://www.npmjs.com/package/@statewalker/render.core) |
 | [shell.core](packages/shell.core) | Dock state and the show/close/focus panel commands. | [@statewalker/shell.core](https://www.npmjs.com/package/@statewalker/shell.core) |
 | [mime.core](packages/mime.core) | Chooses a viewer for a file by MIME type; `files:open` / `files:visualize`. | [@statewalker/mime.core](https://www.npmjs.com/package/@statewalker/mime.core) |
-| [explorer.core](packages/explorer.core) | File explorer state: navigation, tree, search, file commands. | [@statewalker/explorer.core](https://www.npmjs.com/package/@statewalker/explorer.core) |
+| [explorer.core](packages-attic/explorer.core) | File explorer state: navigation, tree, search, file commands. | [@statewalker/explorer.core](https://www.npmjs.com/package/@statewalker/explorer.core) |
 | [inline.core](packages/inline.core) | Types and slot for components embedded in content. | [@statewalker/inline.core](https://www.npmjs.com/package/@statewalker/inline.core) |
 | [settings.core](packages/settings.core) | Settings sections and their state. | [@statewalker/settings.core](https://www.npmjs.com/package/@statewalker/settings.core) |
-| [webapp.core](packages/webapp.core) | Web-app projects: convention detection, config, module-server cache. | [@statewalker/webapp.core](https://www.npmjs.com/package/@statewalker/webapp.core) |
-| [webapp.browser](packages/webapp.browser) | Serves a web-app project from a ServiceWorker with cross-origin isolation headers. | [@statewalker/webapp.browser](https://www.npmjs.com/package/@statewalker/webapp.browser) |
+| [webapp.core](packages-attic/webapp.core) | Web-app projects: convention detection, config, module-server cache. | [@statewalker/webapp.core](https://www.npmjs.com/package/@statewalker/webapp.core) |
+| [webapp.browser](packages-attic/webapp.browser) | Serves a web-app project from a ServiceWorker with cross-origin isolation headers. | [@statewalker/webapp.browser](https://www.npmjs.com/package/@statewalker/webapp.browser) |
 | [ui.view.react](packages-react/ui.view.react) | React substrate: `mount`, `AppRoot`, the `core:views` slot, slot and adapter hooks, theme binding. | [@statewalker/ui.view.react](https://www.npmjs.com/package/@statewalker/ui.view.react) |
 | [ui.view.shadcn](packages-react/ui.view.shadcn) | shadcn primitives (Radix) and the `cn()` helper. | [@statewalker/ui.view.shadcn](https://www.npmjs.com/package/@statewalker/ui.view.shadcn) |
 | [shell.view.react](packages-react/shell.view.react) | The dock: dockview-react host, `MainShell`, `ShellHeader`, `JsonPanel`. | [@statewalker/shell.view.react](https://www.npmjs.com/package/@statewalker/shell.view.react) |
 | [render.view.react](packages-react/render.view.react) | The only `@json-render/react` boundary: `<SpecRenderer spec registry>`. | [@statewalker/render.view.react](https://www.npmjs.com/package/@statewalker/render.view.react) |
 | [settings.view.react](packages-react/settings.view.react) | Settings dialog and header button. | [@statewalker/settings.view.react](https://www.npmjs.com/package/@statewalker/settings.view.react) |
 | [inline.view.react](packages-react/inline.view.react) | Renders components embedded in content. | [@statewalker/inline.view.react](https://www.npmjs.com/package/@statewalker/inline.view.react) |
+
+`packages-attic/` holds published packages the platform itself does not use: `backbone.*`, `explorer.core`, `platform.node`, `webapp.*` and `workspace-vcs.core`. They keep their names and versions and are still built, tested and released, because other projects may install them from npm; nothing in the core folders may depend on them. A package leaves the attic in one of two ways: it moves to the project that uses it, or the maintainers deprecate it on npm and delete its code.
 
 Every package is public except `kernel.core`, `client.core`, `fragment-build.*`, `system.commands`, `system.workbench` and `system.security`, which stay private until their names are confirmed and their first versions published. The one app so far, [apps/notes](apps/notes), is private: it boots the platform in the browser and carries the browser tests (seam 2, Playwright).
 
@@ -173,7 +174,7 @@ Most `.core` packages export a `./fragment` entry (an `init(ctx)` for the backbo
 
 ### Releases
 
-Merging the version pull request publishes (`.github/workflows/ci.yml`, jobs `version`, `pack` and `publish`). `pack` walks `packages/`, `packages-react/` and `fragments/`; `tests/release-coverage.test.ts` fails when a public package sits where neither the workspace globs nor that loop reach. After CI passes on `main`, the `version` job adds changesets for packages whose packed contents differ from npm's `latest` and opens or updates a "chore: version packages" pull request that applies all pending changesets; merging it packs what npm lacks, and `publish` uploads it with npm trusted publishing and provenance and tags a GitHub release per package. To choose the bump or the changelog text yourself, add a changeset with `pnpm changeset` in your pull request.
+Merging the version pull request publishes (`.github/workflows/ci.yml`, jobs `version`, `pack` and `publish`). `pack` walks `packages/`, `packages-react/`, `packages-attic/` and `fragments/`; `tests/release-coverage.test.ts` fails when a public package sits where neither the workspace globs nor that loop reach. After CI passes on `main`, the `version` job adds changesets for packages whose packed contents differ from npm's `latest` and opens or updates a "chore: version packages" pull request that applies all pending changesets; merging it packs what npm lacks, and `publish` uploads it with npm trusted publishing and provenance and tags a GitHub release per package. To choose the bump or the changelog text yourself, add a changeset with `pnpm changeset` in your pull request.
 
 One-time set-up: npm's trusted publisher for each package names this repository, `ci.yml` and the `npm` environment (only `main`, no required reviewers); the `statewalker-release` GitHub App opens the version pull request, so its checks run. A package npm has never seen fails `publish` with a 404 until its first version is published by hand.
 

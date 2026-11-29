@@ -1,18 +1,18 @@
 {
-  "name": "@statewalker/webapp.core",
+  "name": "@statewalker/webapp.browser",
   "version": "0.8.0",
   "private": false,
   "type": "module",
-  "description": "Web-app project nature (React-free): convention detection + config, and a persistent per-project module-server cache over @statewalker/webrun-modules.",
+  "description": "Browser ServiceWorker host binding for the web-app project nature: mounts a webapp.core SiteHandler behind HostedSiteBuilder and stamps cross-origin isolation headers.",
   "bugs": {
     "url": "https://github.com/statewalker/statewalker-platform/issues"
   },
-  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages/webapp.core#readme",
+  "homepage": "https://github.com/statewalker/statewalker-platform/tree/main/packages-attic/webapp.browser#readme",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/statewalker/statewalker-platform.git",
-    "directory": "packages/webapp.core"
+    "directory": "packages-attic/webapp.browser"
   },
   "exports": {
     ".": {
@@ -35,11 +35,12 @@
     "build": "tsdown"
   },
   "dependencies": {
-    "@statewalker/workspace.core": "workspace:^",
-    "@statewalker/webrun-modules": "catalog:",
-    "@statewalker/webrun-site-builder": "catalog:",
+    "@statewalker/render.core": "workspace:^",
+    "@statewalker/shared-commands": "catalog:",
+    "@statewalker/shell.core": "workspace:^",
+    "@statewalker/webapp.core": "workspace:^",
     "@statewalker/webrun-site-host": "catalog:",
-    "@statewalker/webrun-files": "catalog:"
+    "@statewalker/workspace.core": "workspace:^"
   },
   "devDependencies": {
     "@statewalker/webrun-files-mem": "catalog:",
