@@ -54,9 +54,9 @@ describe("the node launch's upgrade path", () => {
       send() {},
     };
     const server = await serveStatic(mkdtempSync(join(tmpdir(), "ws-bridge-")), 0, {
-      upgrade: async (_request: Request, rawUpgrade: Parameters<typeof bridgeUpgrade>[0]) => {
+      upgrade: async (_request, rawUpgrade) => {
         const response = { status: 101, webSocket: inner, headers: new Headers() };
-        return bridgeUpgrade(rawUpgrade, response as never);
+        return bridgeUpgrade(rawUpgrade, response);
       },
     });
     try {
