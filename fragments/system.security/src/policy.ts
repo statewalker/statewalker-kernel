@@ -22,8 +22,24 @@ export interface PolicyDecision {
 
 const STRICTNESS: readonly Verdict[] = ["block", "ask", "allow"];
 
-/** The verdict of a call to the tool `tool` of kind `action` under `policy`. */
-export function decide(policy: Policy, tool: string, action: ActionKind): PolicyDecision {
+/**
+ * The verdict of a call to the tool `tool` of kind `action` under `policy`. A tool that always
+ * asks (`alwaysAsk`: its `agent` exposure's `ask: "always"`) is never allowed without the user:
+ * an Allow becomes an Ask, a Block stays.
+ */
+export function decide(
+  policy: Policy,
+  tool: string,
+  action: ActionKind,
+  options: { readonly alwaysAsk?: boolean } = {},
+): PolicyDecision {
+  const decision = policyVerdict(policy, tool, action);
+  if (options.alwaysAsk && decision.verdict === "allow")
+    return { verdict: "ask", reason: `${tool} always asks` };
+  return decision;
+}
+
+function policyVerdict(policy: Policy, tool: string, action: ActionKind): PolicyDecision {
   const applying: { verdict: Verdict; reason: string }[] = [];
   const own = Object.hasOwn(policy.tools ?? {}, tool) ? policy.tools?.[tool] : undefined;
   if (own && STRICTNESS.includes(own))

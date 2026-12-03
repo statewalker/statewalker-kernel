@@ -1,0 +1,16 @@
+// The planner fragment of apps/assistant (statewalker/statewalker-root#271): an agent plugin and
+// nothing else. Not in the baseline: the catalog offers it, the user installs it from the Fragments
+// view (or an agent proposes it), and its plugin joins every agent session until it is removed.
+{
+  "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment.v1.schema.json",
+  "id": "org.statewalker.planner",
+  "version": "0.1.0",
+  "name": "Planner",
+  "description": "An agent plugin that plans a day from the todo list.",
+  "engines": {
+    "platform": "^0.1.0"
+  },
+  "aspects": {
+    "agent": {}
+  }
+}

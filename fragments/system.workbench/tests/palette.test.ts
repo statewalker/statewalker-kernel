@@ -48,6 +48,31 @@ describe("the command palette", () => {
   });
 });
 
+describe("commands the chrome never offers", () => {
+  it("leaves out a command whose operation says x-chrome: false (an agents' tool), menus and keys too", async () => {
+    const agentOnly = {
+      point: "commands",
+      data: {
+        operation: { operationId: "ask-me", summary: "Ask me", "x-chrome": false },
+        exposures: { agent: { action: "read" } },
+      },
+      reference: { module: "./index.js", export: "ask-me" },
+    };
+    const { workbench, bus } = await platform([
+      fragment(NOTES, [
+        agentOnly,
+        command("new-note"),
+        ext("keybindings", { key: "ctrl+alt+m", command: `${NOTES}/ask-me` }),
+        ext("menus", { menu: "view/context", command: `${NOTES}/ask-me` }),
+      ]),
+    ]);
+    expect(bus.get(`${NOTES}/ask-me`)).toBeDefined(); // on the bus, for agents
+    expect(workbench.palette().map((p) => p.command)).toEqual([`${NOTES}/new-note`]);
+    expect(workbench.keybindings().map((k) => k.command)).toEqual([]);
+    expect(workbench.menu("view/context")).toEqual([]);
+  });
+});
+
 describe("commands that need an input", () => {
   // The chrome runs commands with no input: a command whose input requires properties, or whose
   // request body is required, cannot run from it and is not offered there.

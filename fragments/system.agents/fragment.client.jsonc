@@ -1,39 +1,9 @@
-// The client aspect of system.agents: its points, the ask-user command, and the dialog and notification approvals are raised with.
+// The client aspect of system.agents: the agent-context point views describe themselves on, the
+// ask-user command, and the dialog and notification approvals are raised with.
 // Kept equal to src/archive.ts by tests/fragment.test.ts.
 {
   "$schema": "./node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
   "extensionPoints": {
-    "agent-plugins": {
-      "description": "Agent plugins carried by fragments (skills, tools, agents).",
-      "schema": {
-        "type": "object",
-        "required": ["name"],
-        "properties": {
-          "name": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
-          },
-          "description": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    "tools": {
-      "description": "Agent plugins' own tools, beside the agent-exposed commands.",
-      "schema": {
-        "type": "object",
-        "required": ["name"],
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          }
-        }
-      }
-    },
     "agent-context": {
       "description": "What views tell an agent about themselves, when it asks.",
       "schema": {
@@ -57,6 +27,7 @@
         "operation": {
           "operationId": "ask-user",
           "summary": "Ask the user",
+          "x-chrome": false,
           "description": "Ask the user a question, as a form generated from `question` and `fields`, or as an A2UI surface of your own (`surface`). The result is the answer: `answered` with the form's `values` (and the action), `dismissed`, `unavailable` when nobody can answer, or `refused` with the reasons the surface was not shown.",
           "requestBody": {
             "content": {

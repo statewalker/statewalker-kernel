@@ -25,6 +25,7 @@
     "@statewalker/system.agents": "workspace:^",
     "@statewalker/system.appearance": "workspace:^",
     "@statewalker/system.commands": "workspace:^",
+    "@statewalker/system.fragments": "workspace:^",
     "@statewalker/system.host": "workspace:^",
     "@statewalker/system.l10n": "workspace:^",
     "@statewalker/system.profile": "workspace:^",

@@ -42,13 +42,23 @@ describe("the commands point", () => {
           command(operation("Bad_Id")),
           command(operation("text-input", { type: "string" })),
           command(operation("agent-no-action"), { exposures: { agent: {} } }),
+          command(operation("ask-sometimes"), {
+            exposures: { agent: { action: "admin", ask: "sometimes" } },
+          }),
           command(operation("fine")),
+          command(operation("always-asks"), {
+            exposures: { agent: { action: "admin", ask: "always" } },
+          }),
         ],
       }),
     ]);
-    expect(bus.list().map((c) => c.id)).toEqual([`${NOTES}/fine`]);
+    expect(bus.list().map((c) => c.id)).toEqual([`${NOTES}/fine`, `${NOTES}/always-asks`]);
+    // An agent exposure may say its calls always ask the user, whatever the policy allows.
+    expect(bus.get(`${NOTES}/always-asks`)?.exposures).toEqual({
+      agent: { action: "admin", ask: "always" },
+    });
     const refused = refusals(kernel.slots);
-    expect(refused).toHaveLength(3);
+    expect(refused).toHaveLength(4);
     for (const r of refused) {
       expect(r).toMatchObject({ contributor: NOTES, point: "commands", code: "invalid-data" });
     }

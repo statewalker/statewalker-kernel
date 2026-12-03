@@ -2,7 +2,9 @@
 // localStorage, with its vault; system.commands, its bus gated by system.security; system.security,
 // attended, so an Ask waits for the user; system.agents, its sessions on the fake model, or on the
 // provider through the model proxy once the user stored its key in the vault, raising approvals as
-// the workbench's dialog and notification, and ask-user's questions as A2UI surfaces;
+// the workbench's dialog and notification, and ask-user's questions as A2UI surfaces, its agent
+// aspect loading the fragments' agent plugins, and views describing themselves to agents only when
+// asked (get-context); system.fragments, the fragment manager with its consent screen;
 // system.workbench; system.a2ui; system.appearance; system.host; system.l10n; system.settings,
 // where the user enters fragments' secrets; system.tasks where server halves run), the client
 // API (with `agents`) installed, and the app's fragments (application.json's baseline on a fresh
@@ -55,6 +57,14 @@ import {
   SYSTEM_COMMANDS_ID,
   systemCommandsArchive,
 } from "@statewalker/system.commands";
+import {
+  createFragmentManager,
+  FRAGMENTS_VIEW,
+  type FragmentCatalog,
+  type FragmentManager,
+  SYSTEM_FRAGMENTS_ID,
+  systemFragmentsArchive,
+} from "@statewalker/system.fragments";
 import {
   createSystemHost,
   SYSTEM_HOST_ID,
@@ -126,10 +136,15 @@ export interface Platform {
    * ADR 2026-11-19-code-kinds-and-trust).
    */
   readonly security: SystemSecurity;
-  /** system.agents: the agent sessions (`start()`, `sessions()`), their tools and events. */
+  /** system.agents: the agent sessions (`start()`, `sessions()`), their tools, plugins and events. */
   readonly agents: Agents;
   /** system.settings: fragments' settings and declared secrets (the model proxy's key). */
   readonly settings: Settings;
+  /**
+   * system.fragments: the app's fragments installed with the user's consent (an agent's proposal
+   * too), and the platform's optional system.agents turned off and on.
+   */
+  readonly fragments: FragmentManager;
   readonly tasks?: SystemTasks;
   readonly application: ApplicationDefinition;
   readonly firstRun: boolean;
@@ -261,20 +276,45 @@ async function activateClient(
   return () => link.remove();
 }
 
-/** Activate the client aspect of every fragment that resolves after boot (enabled again). */
+/**
+ * Activate the client and agent aspects of every fragment that resolves after boot (installed or
+ * enabled again): an installed fragment's agent plugin reaches the sessions this way.
+ */
 function activateWhenResolved(kernel: Kernel): () => void {
   let known = new Set(kernel.slots.getSnapshot(resolvedFragmentsSlot).keys());
   return kernel.slots.observe(resolvedFragmentsSlot, (resolved) => {
-    const fresh = [...resolved.values()].filter(
-      (f) => !known.has(f.id) && f.manifest.aspects.client,
-    );
+    const fresh = [...resolved.values()].filter((f) => !known.has(f.id));
     known = new Set(resolved.keys());
     for (const fragment of fresh) {
-      kernel.activate("client", fragment.id).catch((error: unknown) => {
-        console.warn(`[shell] ${fragment.id} (client) not activated:`, error);
-      });
+      for (const aspect of ["client", "agent"] as const) {
+        if (!fragment.manifest.aspects[aspect]) continue;
+        kernel.activate(aspect, fragment.id).catch((error: unknown) => {
+          console.warn(`[shell] ${fragment.id} (${aspect}) not activated:`, error);
+        });
+      }
     }
   });
+}
+
+/** The app's installable archives: `archives/index.json`, each fetched as the boot fetches it. */
+function archiveCatalog(base: URL): FragmentCatalog {
+  return {
+    async list() {
+      const response = await fetch(new URL("archives/index.json", base));
+      if (!response.ok) return [];
+      return ((await response.json()) as { fragments?: string[] }).fragments ?? [];
+    },
+    async load(id) {
+      try {
+        return {
+          files: await fetchArchive(base, id),
+          source: new URL(`archives/${id}/`, base).href,
+        };
+      } catch {
+        return undefined;
+      }
+    },
+  };
 }
 
 /**
@@ -377,6 +417,9 @@ export async function boot({
     mode: deviceModeOf(window.innerWidth),
     profile,
     layouts: [{ zones: { center: [...definition.layout.open] } }],
+    // What views tell agents about themselves (system.agents' agent-context), read only when an
+    // agent calls system.workbench/get-context.
+    describe: (view) => agents.describeView(view),
   });
   const a2ui = createSystemA2ui({ commands: commands.bus });
   // Agent sessions on the fake model (the default), their tool calls through the gate, approvals
@@ -409,8 +452,16 @@ export async function boot({
     l10n: l10n.l10n,
     secrets: system.secrets,
   });
+  // The manager view is React: its module loads with the view (or an agent's proposal).
+  let fragments: FragmentManager | undefined;
   const coreModules: Record<string, () => Promise<Record<string, unknown>>> = {
     [SYSTEM_WORKBENCH_ID]: async () => workbench.module,
+    [SYSTEM_FRAGMENTS_ID]: once(async () => {
+      const client = await import("@statewalker/system.fragments/client");
+      return client.fragmentsModule(fragments as FragmentManager, {
+        open: () => workbench.workbench.open(FRAGMENTS_VIEW),
+      });
+    }),
     // system.agents' commands (ask-user) run in this process.
     [SYSTEM_AGENTS_ID]: async () => agents.module as unknown as Record<string, unknown>,
     [SYSTEM_PROFILE_ID]: once(async () => {
@@ -431,6 +482,7 @@ export async function boot({
       systemCommandsArchive,
       systemSecurityArchive,
       systemAgentsArchive,
+      systemFragmentsArchive,
       systemWorkbenchArchive,
       systemA2uiArchive,
       systemAppearanceArchive,
@@ -478,6 +530,10 @@ export async function boot({
         if (fragment.id === SYSTEM_TASKS_ID && tasks) return tasks.activate(context);
         return activateClient(base, fragment, context, serverHalf);
       },
+      // The agent aspect: system.agents follows the agent-plugins point; a fragment's own agent
+      // aspect is data (its plugins), with no code to run.
+      agent: (fragment, context) =>
+        fragment.id === SYSTEM_AGENTS_ID ? agents.activateAgent(context) : undefined,
     },
   });
   installClient({
@@ -499,12 +555,18 @@ export async function boot({
       leaseMs: 10_000,
       onError: (error) => console.warn("[system.tasks]", error),
     });
+  fragments = createFragmentManager({
+    kernel,
+    platform: { version: platform.version, bindings: [...(bindings ?? [])] },
+    catalog: archiveCatalog(base),
+  });
   installA2ui(a2ui.a2ui);
   await kernel.start();
 
   const firstRun = await installFragments(kernel, profile, base, definition);
   started?.(kernel, { secrets: system.secrets });
   await kernel.activate("client");
+  await kernel.activate("agent");
   activateWhenResolved(kernel);
   return {
     kernel,
@@ -519,6 +581,7 @@ export async function boot({
     security,
     agents: agents.agents,
     settings: settings.settings,
+    fragments,
     ...(tasks ? { tasks } : {}),
     application: definition,
     firstRun,

@@ -1,6 +1,7 @@
 // The client half of the chat fragment: one agent session's events, the user's messages and the
 // session's mode, through the client API's `agents` (system.agents). The session outlives the view:
-// closing the view leaves the turn running, and reopening it shows the same session.
+// closing the view leaves the turn running, and reopening it shows the same session. With
+// system.agents turned off, the view says so, and picks a session up once it is on again.
 import { agents, type ClientAgentEvent, type ClientAgentSession } from "@statewalker/client.core";
 import {
   Button,
@@ -12,8 +13,9 @@ import {
 } from "@statewalker/ui.view.shadcn";
 import { type FormEvent, useEffect, useState } from "react";
 
-/** The session this view shows: the first one system.agents has, else a new one. */
-function currentSession(): ClientAgentSession {
+/** The session this view shows: the first one system.agents has, else a new one; none while off. */
+function currentSession(): ClientAgentSession | undefined {
+  if (!agents.available()) return undefined;
   return agents.sessions()[0] ?? agents.start();
 }
 
@@ -44,10 +46,40 @@ function line(event: ClientAgentEvent): { who: string; text: string } {
 }
 
 export function ChatView() {
-  const [session] = useState(currentSession);
+  const [session, setSession] = useState(currentSession);
+  // system.agents turned off or on: drop the session, or start one.
+  useEffect(
+    () =>
+      agents.observe(() => {
+        setSession((shown) =>
+          shown && agents.available() && agents.sessions().includes(shown)
+            ? shown
+            : currentSession(),
+        );
+      }),
+    [],
+  );
+  if (!session)
+    return (
+      <Card className="m-4" data-testid="chat">
+        <CardHeader>
+          <CardTitle>Chat</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-muted-foreground text-sm" data-testid="chat-off">
+            Agents are turned off. Turn them on in the Fragments view.
+          </p>
+        </CardContent>
+      </Card>
+    );
+  return <SessionView key={session.id} session={session} />;
+}
+
+function SessionView({ session }: { session: ClientAgentSession }) {
   const [events, setEvents] = useState<readonly ClientAgentEvent[]>(() => session.events());
   const [busy, setBusy] = useState(() => session.busy());
   const [mode, setMode] = useState(() => session.mode());
+  const [plugins, setPlugins] = useState(() => session.plugins());
   const [text, setText] = useState("");
   useEffect(
     () =>
@@ -58,6 +90,8 @@ export function ChatView() {
       }),
     [session],
   );
+  // Plugins come and go with their fragments.
+  useEffect(() => agents.observe(() => setPlugins(session.plugins())), [session]);
 
   const send = (event: FormEvent) => {
     event.preventDefault();
@@ -77,6 +111,9 @@ export function ChatView() {
             .tools()
             .map((t) => t.id)
             .join(", ") || "none"}
+        </p>
+        <p className="text-muted-foreground text-xs" data-testid="chat-plugins">
+          Plugins: {plugins.map((p) => p.id).join(", ") || "none"}
         </p>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">

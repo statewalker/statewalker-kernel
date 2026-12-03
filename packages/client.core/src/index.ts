@@ -222,6 +222,14 @@ export interface ClientAgentTool {
   readonly action: string;
 }
 
+/** An agent plugin a fragment carries (system.agents' `AgentPlugin`). */
+export interface ClientAgentPlugin {
+  /** `<fragment-id>/<name>`. */
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+}
+
 /**
  * An event of an agent session: `user` and `assistant` (`text`), `tool-call` (`callId`, `tool`,
  * `input`), `approval` (the call waits on the user), `tool-result` (`output`), `tool-error`
@@ -240,6 +248,8 @@ export interface ClientAgentSession {
   mode(): string;
   setMode(mode: string): void;
   tools(): readonly ClientAgentTool[];
+  /** The agent plugins the fragments there carry, given to the model at each step. */
+  plugins(): readonly ClientAgentPlugin[];
   events(): readonly ClientAgentEvent[];
   /** Follow the events: called at once, then after each new one, and when a turn ends. */
   observe(listener: (events: readonly ClientAgentEvent[]) => void): () => void;
@@ -252,9 +262,16 @@ export interface ClientAgentSession {
 /** system.agents' sessions, as a chat view reaches them. */
 export interface ClientAgents {
   readonly modes: readonly string[];
+  /** Whether sessions can start: false while system.agents is disabled (AI turned off). */
+  available(): boolean;
+  /** The agent plugins the fragments there carry. */
+  plugins(): readonly ClientAgentPlugin[];
   start(): ClientAgentSession;
   sessions(): readonly ClientAgentSession[];
-  /** Follow the sessions: called at once, then whenever one starts or closes. */
+  /**
+   * Follow the sessions: called at once, then whenever one starts or closes, the plugins change,
+   * or `available()` does.
+   */
   observe(listener: (sessions: readonly ClientAgentSession[]) => void): () => void;
 }
 
@@ -507,6 +524,12 @@ export const agents: ClientAgents = {
   get modes() {
     return currentAgents().modes;
   },
+  /** False on a host without system.agents too: never throws once the client API is installed. */
+  available: () => {
+    const found = installed?.agents;
+    return found ? found.available() : false;
+  },
+  plugins: () => currentAgents().plugins(),
   start: () => currentAgents().start(),
   sessions: () => currentAgents().sessions(),
   observe: (listener) => currentAgents().observe(listener),

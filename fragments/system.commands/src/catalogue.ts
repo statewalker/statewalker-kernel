@@ -7,7 +7,8 @@ export type ActionKind = "read" | "write" | "admin";
 
 /** Where a command is offered besides the bus; each one opt-in. */
 export interface Exposures {
-  readonly agent?: { readonly action: ActionKind };
+  /** A harness tool; `ask: "always"`: every agent call asks the user, whatever the policy allows. */
+  readonly agent?: { readonly action: ActionKind; readonly ask?: "always" };
   readonly http?: { readonly path: string };
   readonly mcp?: Readonly<Record<string, never>>;
   /** Served from the task queue (system.tasks); the operation is idempotent with a JSON output. */

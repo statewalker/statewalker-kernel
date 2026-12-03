@@ -18,22 +18,55 @@ export const APPROVAL_NOTIFICATION = "approval-requested";
 
 const KERNEL_SCHEMAS = "./node_modules/@statewalker/kernel.core/schemas";
 
+const NAME = { type: "string", pattern: "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" } as const;
+
 /**
- * An agent plugin a fragment carries (skills, tools, agents), loaded while the fragment is: its
- * contents come with statewalker/statewalker-root#271; here only its name and description.
+ * An agent plugin a fragment carries in its agent aspect (`fragment.agent.jsonc`), loaded while
+ * the fragment is: instructions for every session, skills (instructions the model follows when a
+ * task fits their description) and agents (roles with their own instructions and mode).
  */
 export const agentPluginSchema = {
   type: "object",
   required: ["name"],
+  additionalProperties: false,
   properties: {
-    name: { type: "string", pattern: "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
+    name: NAME,
     description: { type: "string" },
+    instructions: { type: "string" },
+    skills: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["name", "instructions"],
+        additionalProperties: false,
+        properties: {
+          name: NAME,
+          description: { type: "string" },
+          instructions: { type: "string" },
+        },
+      },
+    },
+    agents: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["name"],
+        additionalProperties: false,
+        properties: {
+          name: NAME,
+          description: { type: "string" },
+          instructions: { type: "string" },
+          mode: { enum: ["default", "read-only"] },
+        },
+      },
+    },
   },
 } as const;
 
 /**
- * A tool beside the commands: reserved for agent plugins' own tools (statewalker-root#271). The
- * tools an agent gets today are the `agent`-exposed commands, mounted from system.commands' bus.
+ * A tool beside the commands: reserved for agent plugins' own tools. The tools an agent gets are
+ * the `agent`-exposed commands, under system.security's gate; a tool that is not a command needs
+ * a gate of its own first, so contributions here are read by nobody yet.
  */
 export const toolSchema = {
   type: "object",
@@ -45,8 +78,9 @@ export const toolSchema = {
 } as const;
 
 /**
- * What a view tells an agent about itself when the agent asks (`system.workbench/get-context`,
- * statewalker-root#271): the view it describes; its reference gives the description.
+ * What a view tells an agent about itself when the agent asks (`system.workbench/get-context`):
+ * the view it describes (one of the contributor's own), a description; its reference, a client
+ * module export called with `{ view }`, reports the view's state at that moment.
  */
 export const agentContextSchema = {
   type: "object",
@@ -65,7 +99,7 @@ export const fragmentManifest = {
   description:
     "Agent sessions using the agent-exposed commands as tools under the user's policy, their events and modes, approvals from any view, and ask-user: questions to the user as A2UI surfaces.",
   engines: { platform: "*" },
-  aspects: { client: {} },
+  aspects: { client: {}, agent: {} },
 };
 
 const allowDeny = [
@@ -76,14 +110,6 @@ const allowDeny = [
 export const clientAspect = {
   $schema: `${KERNEL_SCHEMAS}/fragment-aspect.v1.schema.json`,
   extensionPoints: {
-    [AGENT_PLUGINS_POINT]: {
-      description: "Agent plugins carried by fragments (skills, tools, agents).",
-      schema: agentPluginSchema,
-    },
-    [TOOLS_POINT]: {
-      description: "Agent plugins' own tools, beside the agent-exposed commands.",
-      schema: toolSchema,
-    },
     [AGENT_CONTEXT_POINT]: {
       description: "What views tell an agent about themselves, when it asks.",
       schema: agentContextSchema,
@@ -96,6 +122,8 @@ export const clientAspect = {
         operation: {
           operationId: ASK_USER_COMMAND,
           summary: "Ask the user",
+          // An agents' tool: the workbench's chrome (palette, menus, keys) never offers it.
+          "x-chrome": false,
           description:
             "Ask the user a question, as a form generated from `question` and `fields`, or as an A2UI surface of your own (`surface`). The result is the answer: `answered` with the form's `values` (and the action), `dismissed`, `unavailable` when nobody can answer, or `refused` with the reasons the surface was not shown.",
           requestBody: { content: { "application/json": { schema: askUserInputSchema } } },
@@ -132,8 +160,24 @@ export const clientAspect = {
   ],
 };
 
+/** The agent aspect: the points fragments' own agent aspects extend. */
+export const agentAspect = {
+  $schema: `${KERNEL_SCHEMAS}/fragment-aspect.v1.schema.json`,
+  extensionPoints: {
+    [AGENT_PLUGINS_POINT]: {
+      description: "Agent plugins carried by fragments (skills, tools, agents).",
+      schema: agentPluginSchema,
+    },
+    [TOOLS_POINT]: {
+      description: "Agent plugins' own tools, beside the agent-exposed commands.",
+      schema: toolSchema,
+    },
+  },
+};
+
 /** The fragment's archive, as the kernel takes it (`createKernel({ core: [...] })`). */
 export const systemAgentsArchive: FragmentFiles = Object.freeze({
   "fragment.jsonc": `${JSON.stringify(fragmentManifest, null, 2)}\n`,
   "fragment.client.jsonc": `${JSON.stringify(clientAspect, null, 2)}\n`,
+  "fragment.agent.jsonc": `${JSON.stringify(agentAspect, null, 2)}\n`,
 });

@@ -205,30 +205,33 @@ describe("a provider key in the vault, used through the model proxy only", () =>
       // A provider that echoes the key: the proxy cuts it out before the agent gets the step.
       await expect(ask(page, "leak")).resolves.toBe("Agent: I was called with Bearer [redacted]");
 
-      // The key is nowhere the agent reaches: the session's events (tool inputs and outputs
-      // included), its tools, the messages the provider got from the session, what the page sent
-      // to the proxy and got back, and the chat.
-      const seen = await page.evaluate(async () => {
+      // The agent asks the workbench for its context (get-context, a read tool), through the
+      // provider like any call: its answer is a tool result in the session.
+      await expect(ask(page, "call system.workbench/get-context")).resolves.toMatch(
+        /^Agent: Provider: system_workbench__get-context: /,
+      );
+
+      // The key is nowhere the agent reaches: the session's events (tool inputs and outputs,
+      // get-context's answer included), its tools, the messages the provider got from the
+      // session, what the page sent to the proxy and got back, and the chat.
+      const seen = await page.evaluate(() => {
         const session = window.platform.agents.sessions()[0];
-        const commands = window.platform.commands;
-        const context = commands.list().some((c) => c.id === "system.workbench/get-context")
-          ? await commands.call("system.workbench/get-context", {}).catch((e: Error) => e.message)
-          : null;
         return {
           events: JSON.stringify(session?.events()),
           tools: JSON.stringify(session?.tools()),
-          context: JSON.stringify(context),
           chat: document.querySelector('[data-testid="chat"]')?.textContent ?? "",
         };
       });
-      const events = JSON.parse(seen.events) as { type: string }[];
+      const events = JSON.parse(seen.events) as { type: string; tool?: string }[];
       expect(events.map((e) => e.type)).toEqual(
         expect.arrayContaining(["tool-call", "tool-result", "assistant"]),
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: "tool-result", tool: "system.workbench/get-context" }),
       );
       for (const text of [
         seen.events,
         seen.tools,
-        seen.context,
         seen.chat,
         JSON.stringify(received.map((r) => r.body)),
         ...traffic.sent,

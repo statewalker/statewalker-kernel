@@ -401,6 +401,8 @@ describe("agents", () => {
     uninstall = installClient({ commands: fakeBus() });
     expect(() => agents.start()).toThrow(ClientApiError);
     expect(() => agents.modes).toThrow(ClientApiError);
+    // Whether agents can run is answered without one: a chat view hides itself, nothing throws.
+    expect(agents.available()).toBe(false);
   });
 
   it("reaches system.agents' sessions: start, list and follow them", () => {
@@ -410,6 +412,8 @@ describe("agents", () => {
       commands: fakeBus(),
       agents: {
         modes: ["default", "read-only"],
+        available: () => false,
+        plugins: () => [{ id: "org.example.planner/planner", name: "planner" }],
         start() {
           started.push("start");
           return session;
@@ -422,6 +426,8 @@ describe("agents", () => {
       },
     });
     expect(agents.modes).toEqual(["default", "read-only"]);
+    expect(agents.available()).toBe(false);
+    expect(agents.plugins().map((p) => p.id)).toEqual(["org.example.planner/planner"]);
     expect(agents.start()).toBe(session);
     expect(agents.sessions()).toEqual([session]);
     const seen: string[][] = [];

@@ -1,12 +1,13 @@
 // The assistant's entry: boot the platform and render the workbench, with the fragments' server
 // halves (system.tasks) where the launch configuration runs them, as apps/notes does
-// (../../notes/src/main.tsx, without placement, settings or the fragment manager).
+// (../../notes/src/main.tsx, without placement or settings).
 import "@statewalker/system.workbench/theme.css";
 import "@statewalker/system.workbench/client.css";
 import "@statewalker/system.a2ui/client.css";
 import "@statewalker/system.appearance/client.css";
 import "@statewalker/system.profile/client.css";
 import "@statewalker/system.settings/client.css";
+import "@statewalker/system.fragments/client.css";
 import "./app.css";
 import type { Kernel } from "@statewalker/kernel.core";
 import { createSurfaceDock } from "@statewalker/system.a2ui/client";
