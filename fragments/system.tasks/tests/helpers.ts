@@ -117,9 +117,11 @@ export async function platform(
     maxAttempts?: number;
     /** Fragments' homes on other hosts (statewalker-root#410). */
     storeOf?: (fragment: string) => QueueStore | undefined;
+    /** The queue's database: a fresh one, or another platform's (as after a reload). */
+    sqlite?: { sql: SqlLike; db: DatabaseSync };
   } = {},
 ) {
-  const { sql, db } = sqlite();
+  const { sql, db } = options.sqlite ?? sqlite();
   const commands = createSystemCommands(options.gate ? { gate: options.gate } : {});
   let tasks!: ReturnType<typeof createSystemTasks>;
   const kernel = createKernel({
@@ -157,7 +159,7 @@ export async function platform(
   await kernel.activate("client");
   // The queue is in this process here (`sql`): the tests read it directly.
   const queue = tasks.queue ?? local;
-  return { kernel, bus: commands.bus, tasks: { ...tasks, queue }, db };
+  return { kernel, bus: commands.bus, tasks: { ...tasks, queue }, db, sql };
 }
 
 /** Another host's queue (statewalker-root#410): its own database, reached as the DO's is. */
@@ -174,4 +176,15 @@ export async function until(check: () => boolean | Promise<boolean>): Promise<vo
     await new Promise((r) => setTimeout(r, 5));
   }
   throw new Error("timed out");
+}
+
+/** Every row of every table of `db`, as JSON: for checks of what reached storage. */
+export function dumpTables(db: DatabaseSync): string {
+  const tables = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+    .all()
+    .map((r) => String((r as { name: string }).name));
+  return JSON.stringify(
+    Object.fromEntries(tables.map((t) => [t, db.prepare(`SELECT * FROM "${t}"`).all()])),
+  );
 }

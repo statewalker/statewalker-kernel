@@ -4,8 +4,8 @@ import { activeFragmentsSlot, FragmentLifecycleError } from "@statewalker/kernel
 import { type CommandContext, harnessTools } from "@statewalker/system.commands";
 import { describe, expect, it } from "vitest";
 import type { QueueStore } from "../src/index.js";
-import { SYSTEM_TASKS_ID, subscriptionName, taskSubject } from "../src/index.js";
-import { fragment, otherHost, platform, taskCommand, until } from "./helpers.js";
+import { SYSTEM_TASKS_ID, subscriptionName, TASKS_PRINCIPAL, taskSubject } from "../src/index.js";
+import { dumpTables, fragment, otherHost, platform, taskCommand, until } from "./helpers.js";
 
 const NOTES = "org.example.notes";
 const EXPORT = `${NOTES}/export`;
@@ -562,5 +562,242 @@ describe("commands a host runs as jobs", () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(called).toBe(false);
     expect(await tasks.store.jobsOf("local", task.id)).toEqual([]);
+  });
+});
+
+describe("a gated caller's capability (statewalker/statewalker-platform#64)", () => {
+  const TOKEN = "biscuit-SECRET-token-1a2b3c4d5e6f";
+
+  it("never reaches the queue's storage: tasks, inboxes, job logs and dead letters hold an id", async () => {
+    const callers: unknown[] = [];
+    const { bus, db } = await platform(
+      [fragment(NOTES, [taskCommand("export"), taskCommand("fail")])],
+      {
+        [NOTES]: {
+          export: (_input: unknown, context: CommandContext) => {
+            callers.push(context.caller);
+            return {};
+          },
+          fail: () => {
+            throw new Error("disk full");
+          },
+        },
+      },
+      { gate: () => {}, maxAttempts: 1 },
+    );
+    const as = { caller: { capability: TOKEN } };
+    const waited = await bus.call<PublishReply>(
+      "system.tasks/publish",
+      { subject: taskSubject(EXPORT) },
+      as,
+    );
+    expect(waited.result).toEqual({});
+    await bus.call("system.tasks/publish", { subject: taskSubject(EXPORT), wait: false }, as);
+    const failed = await bus.call<PublishReply>(
+      "system.tasks/publish",
+      { subject: taskSubject(`${NOTES}/fail`) },
+      as,
+    );
+    expect(failed.error).toMatch(/fail/);
+    await bus.call(
+      "system.tasks/publish",
+      { subject: taskSubject(`${NOTES}/fail`), wait: false },
+      as,
+    );
+    await until(() => callers.length === 2);
+    await new Promise((r) => setTimeout(r, 50));
+    // The handler still sees the capability the caller presented.
+    expect(callers).toEqual([{ capability: TOKEN }, { capability: TOKEN }]);
+    const stored = dumpTables(db);
+    expect(stored).toContain("capability:");
+    expect(stored).not.toContain(TOKEN);
+  });
+
+  it("keeps ownership: a caller cancels and reads its own tasks, never another capability's", async () => {
+    const { bus, kernel } = await platform(
+      [fragment(NOTES, [taskCommand("export")])],
+      { [NOTES]: { export: () => ({}) } },
+      { gate: () => {} },
+    );
+    const a = { caller: { capability: "token-A" } };
+    const b = { caller: { capability: "token-B" } };
+    const ran = await bus.call<PublishReply>(
+      "system.tasks/publish",
+      { subject: taskSubject(EXPORT) },
+      a,
+    );
+    expect(ran.job).toBeTypeOf("string");
+    expect(
+      (await bus.call<{ jobs: unknown[] }>("system.tasks/jobs", { task: ran.task }, a)).jobs,
+    ).toHaveLength(1);
+    expect(
+      (await bus.call<{ jobs: unknown[] }>("system.tasks/jobs", { task: ran.task }, b)).jobs,
+    ).toEqual([]);
+    await expect(bus.call("system.tasks/job", { job: ran.job }, a)).resolves.toBeTruthy();
+    await expect(bus.call("system.tasks/job", { job: ran.job }, b)).rejects.toBeTruthy();
+
+    await kernel.disable(NOTES);
+    const { task } = await bus.call<PublishReply>(
+      "system.tasks/publish",
+      { subject: taskSubject(EXPORT), wait: false },
+      a,
+    );
+    await expect(bus.call("system.tasks/cancel", { task }, b)).rejects.toBeTruthy();
+    await expect(bus.call("system.tasks/cancel", { task }, a)).resolves.toEqual({
+      cancelled: true,
+    });
+  });
+
+  it("refuses at once a task whose capability this host does not hold, as after a reload", async () => {
+    // The page that published it: the fragment disabled, so the task waits.
+    const first = await platform(
+      [fragment(NOTES, [taskCommand("export")])],
+      { [NOTES]: { export: () => ({}) } },
+      { gate: () => {}, maxAttempts: 3 },
+    );
+    await first.kernel.disable(NOTES);
+    const waiting = first.bus.call<PublishReply>(
+      "system.tasks/publish",
+      { subject: taskSubject(EXPORT) },
+      { caller: { capability: TOKEN } },
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    // The reloaded page: same queue, no capability in memory.
+    let calls = 0;
+    await platform(
+      [fragment(NOTES, [taskCommand("export")])],
+      { [NOTES]: { export: () => ({ calls: ++calls }) } },
+      { gate: () => {}, maxAttempts: 3, sqlite: { sql: first.sql, db: first.db } },
+    );
+    const reply = await waiting;
+    expect(reply.error).toMatch(/capability is not held on this host/);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(calls).toBe(0);
+    expect(
+      first.tasks.queue.getSubscription("local", subscriptionName(EXPORT)).counts,
+    ).toMatchObject({
+      waiting: 0,
+    });
+  });
+});
+
+describe("a fragment removed while system.tasks is inactive (statewalker/statewalker-platform#63)", () => {
+  const name = subscriptionName(EXPORT);
+  const subscribed = (tasks: { queue: { listSubscriptions(p: string): { name: string }[] } }) =>
+    tasks.queue.listSubscriptions("local").some((s) => s.name === name);
+
+  it("loses its subscriptions on the next activation, and its waiting publishers get an error", async () => {
+    const { kernel, tasks } = await platform([fragment(NOTES, [taskCommand("export")])], {
+      [NOTES]: { export: () => ({}) },
+    });
+    await kernel.disable(NOTES);
+    // A publisher that waits for the reply in its inbox (another page's, say): system.tasks'
+    // own waited publishes end with its deactivation.
+    const user = { id: "user", destinations: [] };
+    const inbox = tasks.queue.createInbox("local", "user");
+    tasks.queue.publish("local", { subject: taskSubject(EXPORT), reply_to: inbox.name }, "user");
+    await kernel.deactivate("client");
+    await kernel.remove(NOTES);
+    expect(subscribed(tasks)).toBe(true);
+    await kernel.activate("client");
+    await until(() => !subscribed(tasks));
+    const replies: { payload?: unknown }[] = [];
+    await until(() => {
+      replies.push(...tasks.queue.take("local", inbox.name, user));
+      return replies.length > 0;
+    });
+    expect(replies[0]?.payload).toMatchObject({ error: expect.stringMatching(/removed/) });
+  });
+
+  it("keeps the subscription and waiting task of a fragment that is only disabled", async () => {
+    const ran: unknown[] = [];
+    const { bus, kernel, tasks } = await platform([fragment(NOTES, [taskCommand("export")])], {
+      [NOTES]: {
+        export: (input: unknown) => {
+          ran.push(input);
+          return {};
+        },
+      },
+    });
+    await kernel.disable(NOTES);
+    await bus.call("system.tasks/publish", {
+      subject: taskSubject(EXPORT),
+      payload: { n: 1 },
+      wait: false,
+    });
+    await kernel.deactivate("client");
+    await kernel.activate("client");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(subscribed(tasks)).toBe(true);
+    expect(tasks.queue.getSubscription("local", name).counts).toMatchObject({ waiting: 1 });
+    await kernel.enable(NOTES);
+    await kernel.activate("client", NOTES);
+    await until(() => ran.length === 1);
+    expect(ran).toEqual([{ n: 1 }]);
+  });
+
+  it("runs none of its old tasks when it is installed again", async () => {
+    const ran: unknown[] = [];
+    const handlers = {
+      [NOTES]: {
+        export: (input: unknown) => {
+          ran.push(input);
+          return {};
+        },
+      },
+    };
+    const { bus, kernel, tasks } = await platform(
+      [fragment(NOTES, [taskCommand("export")])],
+      handlers,
+    );
+    await kernel.disable(NOTES);
+    await bus.call("system.tasks/publish", {
+      subject: taskSubject(EXPORT),
+      payload: { old: true },
+      wait: false,
+    });
+    await kernel.deactivate("client");
+    await kernel.remove(NOTES);
+    await kernel.activate("client");
+    await until(() => !subscribed(tasks));
+    await kernel.install([fragment(NOTES, [taskCommand("export")])]);
+    await kernel.enable(NOTES);
+    await kernel.activate("client", NOTES);
+    await until(() => subscribed(tasks));
+    const reply = await bus.call<PublishReply>("system.tasks/publish", {
+      subject: taskSubject(EXPORT),
+      payload: { fresh: true },
+    });
+    expect(reply.result).toEqual({});
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ran).toEqual([{ fresh: true }]);
+  });
+
+  it("leaves inboxes, subscriptions system.tasks does not own, and fragments it never saw installed", async () => {
+    const { kernel, tasks } = await platform([fragment(NOTES, [taskCommand("export")])], {
+      [NOTES]: { export: () => ({}) },
+    });
+    // Another principal's subscription named as the fragment's would be, and an inbox of system.tasks.
+    tasks.queue.subscribe(
+      "local",
+      { name: `${NOTES}.watch`, filter: { subject: "fragments.>" } },
+      "someone",
+    );
+    const inbox = tasks.queue.createInbox("local", TASKS_PRINCIPAL);
+    // A fragment another page of the host installed (the queue is shared): never this one's.
+    const other = taskSubject("org.example.other/run");
+    tasks.queue.subscribe(
+      "local",
+      { name: subscriptionName("org.example.other/run"), filter: { subject: other } },
+      TASKS_PRINCIPAL,
+    );
+    await kernel.deactivate("client");
+    await kernel.remove(NOTES);
+    await kernel.activate("client");
+    await until(() => !subscribed(tasks));
+    const names = tasks.queue.listSubscriptions("local", { inboxes: true }).map((s) => s.name);
+    expect(names).toContain(`${NOTES}.watch`);
+    expect(names).toContain(inbox.name);
+    expect(names).toContain(subscriptionName("org.example.other/run"));
   });
 });
