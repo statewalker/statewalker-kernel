@@ -31,8 +31,11 @@ From the repository root, after `pnpm install`:
    - `start:browser` (what `start` runs): CellB in the page's origin. A ServiceWorker (`fragments-sw.js`, CellB's router) sends `/fragments/{id}/…` to a pool of shard workers the tabs share (`fragment-shard.js`), each running every server half on SQLite WASM in OPFS.
    - `start:node`: CellB on Node, one fragment host (`createFragmentHost`) holding every server half, its data under `--data <dir>` (memory by default).
    - `start:wrangler`: `wrangler dev`, one per server half, its Worker routing `/fragments/{id}/…` to its fragment DO; the app's server forwards to it.
+   - `start:celld`: `celld dev`, the same way, one per server half (statewalker/statewalker-root#279). Each server half is bundled by wrangler (`deploy --dry-run`) into a folder of the launch's state, with a `wrangler.json` naming the bundle, where celld also keeps its data (`.celld/`). celld is at `CELLD_BIN`, else `~/.cache/celld/celld` (the release cellb pins, 0.6.3: `https://github.com/denoland/celld/releases`).
 
-   Under `node` and `wrangler`, the app's server answers `/fragments/…` only to this app's pages. It refuses a request a browser marks as cross-site (`Sec-Fetch-Site`) and one whose `Host` is not `127.0.0.1`, `localhost` or `[::1]`, which blocks DNS rebinding (403). It also refuses a POST whose body type another site could send without a preflight: `text/plain`, a form type, or no type at all (415, statewalker/statewalker-kernel#76). Under `wrangler`, each server half's own `wrangler dev` port answers only what this server forwards, which carries the launch's secret (`LAUNCH_SECRET`). A page that finds a Worker's port reaches no DO (403, statewalker/statewalker-kernel#78).
+   Under `node`, `wrangler` and `celld`, the launch can disable a server half (`setEnabled(id, false)`): the app's server, or CellB's fragment host on Node, answers 503 without waking its DO.
+
+   Under `node`, `wrangler` and `celld`, the app's server answers `/fragments/…` only to this app's pages. It refuses a request a browser marks as cross-site (`Sec-Fetch-Site`) and one whose `Host` is not `127.0.0.1`, `localhost` or `[::1]`, which blocks DNS rebinding (403). It also refuses a POST whose body type another site could send without a preflight: `text/plain`, a form type, or no type at all (415, statewalker/statewalker-kernel#76). Under `wrangler` and `celld`, each server half's own dev server port answers only what this server forwards, which carries the launch's secret (`LAUNCH_SECRET`). A page that finds a Worker's port reaches no DO (403, statewalker/statewalker-kernel#78).
 
    "Remove with data" of a fragment with a server half deletes its DO data on every host. In the browser this is the shard pool's storage. Under `node` and `wrangler` the shell asks the app's server (`POST /_launch/fragments/<id>/data/remove`, answered only to this app's pages). The server removes the server half with its data and starts it again empty: `FragmentHost.remove(id, { withData: true })` on Node, or the fragment's persisted state on wrangler. A host that cannot refuses, and the kernel keeps the fragment's record (statewalker/statewalker-kernel#73). Without `--data`, `wrangler` keeps its state in `apps/notes/.wrangler/launch-state/` (gitignored), across runs.
 
@@ -57,7 +60,7 @@ From the repository root, after `pnpm install`:
    The last group depends on the caller, whose capability is `Authorization: Bearer <token>` (one the page issues: `platform.security.issue({ kind: "peer", id }, { permissions: ["tools.use:org.statewalker.notes/count-notes"] })`, with `platform.security.setPolicy(...)` allowing the command). Commands' handlers run in the page and system.security's key lives there, so the host relays these requests to an open page of the app, which answers from the bus (`src/endpoints.ts`): on `browser` the ServiceWorker posts them to a page, on `node` and `wrangler` the server sends them down the event stream the page holds (`GET /_launch/endpoints`) and takes the answer back (`POST /_launch/endpoints/<id>`). With no page open they answer 503. Nobody answers approvals in this shell yet, so a call the policy asks about is refused.
 
    Each takes `--peer-id <id>`: `/peers/<id>/fragments/{id}/…` then answers as `/fragments/{id}/…`, and `/peers/<id>/.well-known/…` as `/.well-known/…`. The page reads which one runs from `launch.json` (`window.launch`); the built `dist/launch.json` says `none`, so a plain file server runs no server halves.
-3. `pnpm --filter @statewalker/notes.app test`: the browser tests, against `dist/` (build first). They need Chromium for the pinned `playwright`: `pnpm --filter @statewalker/notes.app exec playwright install chromium` once, if it is not there.
+3. `pnpm --filter @statewalker/notes.app test`: the browser tests, against `dist/` (build first), but those of the server halves on each runtime. `pnpm --filter @statewalker/notes.app test:runtimes [browser|node|wrangler|celld …]` runs those (`tests/fragments.e2e.test.ts`, `tests/tasks.e2e.test.ts`, `tests/remove-data.e2e.test.ts`) on the runtimes named, else on every one that can start here; `tests/runtimes.ts` picks them (`NOTES_RUNTIMES`). CI runs them once per runtime, each its own job (`runtime (<name>)`, statewalker/statewalker-root#279). They need Chromium for the pinned `playwright`: `pnpm --filter @statewalker/notes.app exec playwright install chromium` once, if it is not there.
 4. `pnpm --filter @statewalker/notes.app tour`: a guided tour for demos and reviews (`scripts/tour.mjs`). It starts the built app on a fresh `node` host (server halves on CellB Node, data in memory), drives Chromium through 22 states and saves a screenshot of each in `tour/` (gitignored; `--out <dir>` changes it, `--scale 1` halves their size). The states, in order, are `STATES` in the script: the chrome around notes (menus, the dialog, the notification, the palette, the context menu), notes-export installed live through the consent screen with its action on notes' `actions` point and its export run as a task, settings, French, an A2UI surface updated as an agent would and popped out, the vault, the brand in dark, notes-export disabled, and the phone and tablet modes. `tests/tour.e2e.test.ts` runs it.
 
 `window.platform` holds the kernel, the command bus, the workbench model, the A2UI model, the profile store, system.host's services (`host.services`, `host.provider(kind)`), the settings model (`settings`), the vault (`vault`: its state, and its secrets once unlocked), the lifecycle slots (`slots.installed`, `enabled`, `active`) and system.l10n's model (`l10n`: `setLocale`, `locales()`), for the console and the tests. `localStorage.clear()` and a reload give a fresh profile.
@@ -104,16 +107,16 @@ From the repository root, after `pnpm install`:
 | A profile recording `org.example.gone`, which the app does not serve: the reload boots, with the baseline installed, and the record is gone | A recorded fragment no longer served is forgotten, not fatal |
 | `kernel.remove("org.statewalker.notes")` is refused (a baseline fragment) and the view stays; `kernel.disable` closes it; after a reload notes is installed but not enabled (surfaces still enabled) and no notes view opens; enabling it brings the view back | Baseline fragments can be disabled, not removed (`KernelOptions.baseline`); the enabled state is kept in the profile |
 
-`tests/fragments.e2e.test.ts` (seam 2) runs the notes fragment's server half in each launch configuration, `browser`, `node` and `wrangler` (statewalker/statewalker-root#259):
+`tests/fragments.e2e.test.ts` (seam 2) runs the notes fragment's server half in each launch configuration, `browser`, `node`, `wrangler` and `celld` (statewalker/statewalker-root#259, #279):
 
 | Test step | Feature |
 | --- | --- |
 | The page posts a note to `/fragments/org.statewalker.notes/notes` (201) and reads it back; an empty one is refused (400); after a reload the note is still there | The notes fragment's server half (`wrangler.jsonc`, `server/index.js`): one fragment DO at `idFromName("org.statewalker.notes")` keeping notes in SQLite, the same project on CellB in the browser, CellB on Node and `wrangler dev` |
 | Ctrl+Alt+N, a note, Enter: the view lists it, the DO has it, and a reload lists it again; Undo on a second note's notification takes it out of the view and the DO | The client half reaches its own server half through the client API's `servers.of(id)` (statewalker-root#436): the notes are kept in the fragment DO (`DELETE /notes/<id>` for Undo). With no server half (`launch.json` `none`) they stay in memory, as the other tests run them |
-| With the server half disabled (the pool's or the host's `disable`), "Add note" shows the error, its cause (`503 … disabled`) included, and the shell keeps running commands (browser, node) | A server half that answers an error is shown in the view, never a crash |
+| With the server half disabled (the pool's `disable`, or the launch's `setEnabled`), "Add note" shows the error, its cause (`503 … disabled`) included, and the shell keeps running commands | A server half that answers an error is shown in the view, never a crash |
 | `/fragments/org.example.nope/…` answers 404 | A fragment the host does not have; in the browser the ServiceWorker answers it itself |
 | `/peers/peer-self/fragments/org.statewalker.notes/notes` lists what `/fragments/…` lists | `/peers/{self}/…` equals `/fragments/…` |
-| Browser: `kernel.disable("org.statewalker.notes")`; Node: the fragment host's `disable`. Three posts answer 503; enabled again, the notes are as before (browser and Node) | A disabled fragment answers 503 without waking its DO: in the browser the shard pool follows the kernel's fragments (`src/fragment-servers.ts`) and the router answers from the tabs' fragment table |
+| Browser: `kernel.disable("org.statewalker.notes")`; the others: the launch's `setEnabled`. Three posts answer 503; enabled again, the notes are as before | A disabled fragment answers 503 without waking its DO: in the browser the shard pool follows the kernel's fragments (`src/fragment-servers.ts`) and the router answers from the tabs' fragment table |
 
 `tests/surfaces.e2e.test.ts` (seam 2) opens the surfaces demo's view in Chromium:
 
@@ -135,7 +138,7 @@ From the repository root, after `pnpm install`:
 | Opening the surfaces view writes `#?views=...` with both views; after a reload both are open again, in that order | The shell keeps the open views in the URL state (`src/url-layout.ts`) and restores them from it |
 | Loading `#?views=org.statewalker.surfaces%2Fsurfaces` opens only that view, not the default layout; changing the hash to name the notes view opens it and closes the other | A link restores a view; a navigation to another URL state reaches the layout |
 
-`tests/remove-data.e2e.test.ts` (seam 2, node and wrangler) shows that a plain removal keeps notes-export's DO data, which a reinstall finds, and that "remove with data" deletes it. The host's endpoint answers only the app's pages.
+`tests/remove-data.e2e.test.ts` (seam 2, node, wrangler and celld) shows that a plain removal keeps notes-export's DO data, which a reinstall finds, and that "remove with data" deletes it. The host's endpoint answers only the app's pages.
 
 `tests/discovery.e2e.test.ts` (seam 2, on browser, node and wrangler) covers #260. On `node` and `wrangler` the requests come from the test process, as a peer's would, MCP through the official client (`@modelcontextprotocol/sdk`); on `browser`, from the page:
 - `openapi.json` lists notes' commands with their exposures, also under `/peers/<self>/`, and is still served while the server half is disabled (its DO answering 503); an unknown fragment's is 404;
@@ -159,7 +162,7 @@ From the repository root, after `pnpm install`:
 
 The `node` configuration offers the binding (`launch.json`'s `bindings`) and runs `@statewalker/host-jobs.node` over its own system.tasks queue, taking each script from the fragment's built archive (`dist/archives/<id>/scripts/`).
 
-`tests/tasks.e2e.test.ts` (seam 2, on browser, node and wrangler) covers #409:
+`tests/tasks.e2e.test.ts` (seam 2, on browser, node, wrangler and celld) covers #409:
 - the task, started from the Exports view, is followed over a reload with no log entry read twice, and its reply shows;
 - its export is made once;
 - a cancelled run ends as cancelled;
@@ -237,8 +240,9 @@ fragments/surfaces/    the surfaces demo: the NoteEditor catalog component and a
 scripts/app-root.mjs   the app the scripts build and launch: this folder, or `STATEWALKER_APP_ROOT` (apps/assistant runs them on its own)
 scripts/build.mjs      the build (Vite library builds, Tailwind CLI)
 scripts/serve.mjs      a plain static server (no server halves; the tests use static-server.mjs)
-scripts/launch.mjs     the launch configurations: browser, node, wrangler
-tests/                 the seam-2 browser tests
+scripts/launch.mjs     the launch configurations: browser, node, wrangler, celld
+scripts/test-runtimes.mjs  the server-half tests on the runtimes named
+tests/                 the seam-2 browser tests; tests/runtimes.ts picks the runtimes
 ```
 
 ### The build

@@ -1,22 +1,33 @@
 import type { FragmentHost } from "@statewalker/cellb/node";
 
+/** The launch configurations: who serves the fragments' server halves. */
+export type Runtime = "browser" | "node" | "wrangler" | "celld";
+
 export interface Launched {
-  readonly mode: "browser" | "node" | "wrangler";
+  readonly mode: Runtime;
   /** The app's base URL, ending with `/`. */
   readonly url: string;
   /** The fragment host (node only). */
   readonly host?: FragmentHost;
-  /** Each server half's own `wrangler dev` address, by fragment id (wrangler only). */
+  /** Each server half's own dev server address, by fragment id (wrangler and celld only). */
   readonly workerBases?: () => Map<string, string>;
+  /**
+   * Disables or enables a server half on this host (node, wrangler, celld): disabled, it answers
+   * 503 without its DO waking. In the browser, the shard pool does (`window.fragmentServers`).
+   */
+  readonly setEnabled?: (id: string, on: boolean) => Promise<void>;
   close(): Promise<void>;
 }
 
 /** The fragments whose server halves a server host runs (core, then the app's): id and folder. */
 export function serverFragments(): { id: string; dir: string; version: string }[];
 
+/** Where the `celld` configuration finds celld: CELLD_BIN, else ~/.cache/celld/celld. */
+export function celldBin(): string;
+
 /** Serve the built app in a launch configuration. */
 export function launch(
-  mode: "browser" | "node" | "wrangler",
+  mode: Runtime,
   options?: {
     port?: number;
     data?: string;

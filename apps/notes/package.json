@@ -11,8 +11,10 @@
     "start:browser": "node scripts/launch.mjs browser",
     "start:node": "node scripts/launch.mjs node",
     "start:wrangler": "node scripts/launch.mjs wrangler",
+    "start:celld": "node scripts/launch.mjs celld",
     "tour": "node scripts/tour.mjs",
     "test": "vitest run",
+    "test:runtimes": "node scripts/test-runtimes.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

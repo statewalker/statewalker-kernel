@@ -4,7 +4,10 @@
 //
 //   browser   CellB in the page's origin: a ServiceWorker routing to a pool of shard workers;
 //   node      CellB on Node: one fragment host serving every server half;
-//   wrangler  `wrangler dev` behind the app's server.
+//   wrangler  `wrangler dev` behind the app's server;
+//   celld     `celld dev` behind the app's server.
+//
+// Which of them run: tests/runtimes.ts (`NOTES_RUNTIMES`, statewalker/statewalker-root#279).
 //
 // The built app (`pnpm run build`) is served by each; the page saves and reads notes through the
 // fragment DO. Unknown fragments answer 404 and disabled ones 503 without waking a DO, and
@@ -17,12 +20,14 @@ import { join, resolve } from "node:path";
 import { type Browser, chromium, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Launched, launch } from "../scripts/launch.mjs";
+import { type Runtime, runtimes } from "./runtimes.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DIST = join(ROOT, "dist");
 const NOTES = "org.statewalker.notes";
 const PEER = "peer-self";
-const HAS_WRANGLER = existsSync(join(ROOT, "node_modules", ".bin", "wrangler"));
+/** Whether this run tests a runtime (tests/runtimes.ts). */
+const runs = (runtime: Runtime) => runtimes([runtime]).length > 0;
 
 let browser: Browser;
 beforeAll(async () => {
@@ -74,8 +79,8 @@ const notesOf = (page: Page) =>
     (r.json as { notes: { text: string }[] }).notes.map((n) => n.text),
   );
 
-for (const mode of ["browser", "node", "wrangler"] as const) {
-  describe.skipIf(mode === "wrangler" && !HAS_WRANGLER)(`launch configuration: ${mode}`, () => {
+for (const mode of runtimes(["browser", "node", "wrangler", "celld"])) {
+  describe(`launch configuration: ${mode}`, () => {
     let app: Launched;
     let data: string | undefined;
     beforeAll(async () => {
@@ -163,75 +168,65 @@ for (const mode of ["browser", "node", "wrangler"] as const) {
       await page.context().close();
     }, 120_000);
 
-    it.skipIf(mode === "wrangler")(
-      "a disabled server half shows as an error in the notes view, and the shell keeps working",
-      async () => {
-        const page = await open(app);
-        const view = page.getByTestId("notes-view");
-        await view.waitFor();
-        const setServer = (on: boolean) =>
-          mode === "browser"
-            ? page.evaluate(
-                async ([id, enable]) => {
-                  // The pool alone, so the kernel keeps the view: only the server half is off.
-                  if (enable) await window.fragmentServers?.pool.enable(id);
-                  else await window.fragmentServers?.pool.disable(id);
-                },
-                [NOTES, on] as const,
-              )
-            : on
-              ? app.host?.enable(NOTES)
-              : app.host?.disable(NOTES);
-        await setServer(false);
-        try {
-          await view.getByRole("textbox", { name: "Note" }).fill("while the server is off");
-          await view.getByRole("button", { name: "Add note" }).click();
-          await view.getByRole("alert").waitFor();
-          const message = await view.getByRole("alert").innerText();
-          expect(message).toMatch(/503|disabled/i);
-          // The shell still runs commands.
-          await expect(
-            page.evaluate(() => window.platform.commands.list().length),
-          ).resolves.toBeGreaterThan(0);
-        } finally {
-          await setServer(true);
-        }
-        await page.context().close();
-      },
-      120_000,
-    );
+    it("a disabled server half shows as an error in the notes view, and the shell keeps working", async () => {
+      const page = await open(app);
+      const view = page.getByTestId("notes-view");
+      await view.waitFor();
+      const setServer = (on: boolean) =>
+        mode === "browser"
+          ? page.evaluate(
+              async ([id, enable]) => {
+                // The pool alone, so the kernel keeps the view: only the server half is off.
+                if (enable) await window.fragmentServers?.pool.enable(id);
+                else await window.fragmentServers?.pool.disable(id);
+              },
+              [NOTES, on] as const,
+            )
+          : app.setEnabled?.(NOTES, on);
+      await setServer(false);
+      try {
+        await view.getByRole("textbox", { name: "Note" }).fill("while the server is off");
+        await view.getByRole("button", { name: "Add note" }).click();
+        await view.getByRole("alert").waitFor();
+        const message = await view.getByRole("alert").innerText();
+        expect(message).toMatch(/503|disabled/i);
+        // The shell still runs commands.
+        await expect(
+          page.evaluate(() => window.platform.commands.list().length),
+        ).resolves.toBeGreaterThan(0);
+      } finally {
+        await setServer(true);
+      }
+      await page.context().close();
+    }, 120_000);
 
-    it.skipIf(mode === "wrangler")(
-      "answers 503 for a disabled fragment without waking its DO; enabled again, it serves",
-      async () => {
-        const page = await open(app);
-        const before = await notesOf(page);
-        if (mode === "browser") {
-          // The kernel disables the fragment; the pool follows, and the router answers 503.
-          await page.evaluate(async (id) => {
-            await window.platform.kernel.disable(id);
-            await window.fragmentServers?.settled();
-          }, NOTES);
-        } else await app.host?.disable(NOTES);
-        for (let i = 0; i < 3; i++) {
-          const res = await call(page, `fragments/${NOTES}/notes`, {
-            method: "POST",
-            body: { text: `while disabled ${i}` },
-          });
-          expect(res.status, res.text).toBe(503);
-        }
-        if (mode === "browser") {
-          await page.evaluate(async (id) => {
-            await window.platform.kernel.enable(id);
-            await window.fragmentServers?.settled();
-          }, NOTES);
-        } else await app.host?.enable(NOTES);
-        // Nothing the 503s carried reached the DO.
-        expect(await notesOf(page)).toEqual(before);
-        await page.context().close();
-      },
-      120_000,
-    );
+    it("answers 503 for a disabled fragment without waking its DO; enabled again, it serves", async () => {
+      const page = await open(app);
+      const before = await notesOf(page);
+      if (mode === "browser") {
+        // The kernel disables the fragment; the pool follows, and the router answers 503.
+        await page.evaluate(async (id) => {
+          await window.platform.kernel.disable(id);
+          await window.fragmentServers?.settled();
+        }, NOTES);
+      } else await app.setEnabled?.(NOTES, false);
+      for (let i = 0; i < 3; i++) {
+        const res = await call(page, `fragments/${NOTES}/notes`, {
+          method: "POST",
+          body: { text: `while disabled ${i}` },
+        });
+        expect(res.status, res.text).toBe(503);
+      }
+      if (mode === "browser") {
+        await page.evaluate(async (id) => {
+          await window.platform.kernel.enable(id);
+          await window.fragmentServers?.settled();
+        }, NOTES);
+      } else await app.setEnabled?.(NOTES, true);
+      // Nothing the 503s carried reached the DO.
+      expect(await notesOf(page)).toEqual(before);
+      await page.context().close();
+    }, 120_000);
 
     // The merge gate's pass 1 on statewalker/statewalker-kernel#67 (H2): a body sent chunked (or
     // with `Expect: 100-continue`) reaches the DO, through every server.
@@ -299,9 +294,9 @@ for (const mode of ["browser", "node", "wrangler"] as const) {
       60_000,
     );
 
-    // statewalker/statewalker-kernel#78: a server half's own `wrangler dev` port, which a page could
-    // find, reaches no DO: only what this launch's server forwards does.
-    it.skipIf(mode !== "wrangler")(
+    // statewalker/statewalker-kernel#78: a server half's own `wrangler dev` (or `celld dev`) port,
+    // which a page could find, reaches no DO: only what this launch's server forwards does.
+    it.skipIf(mode !== "wrangler" && mode !== "celld")(
       "answers on a Worker's own port only what the launch server forwards",
       async () => {
         const bases = app.workerBases?.() ?? new Map<string, string>();
@@ -392,48 +387,57 @@ for (const mode of ["browser", "node", "wrangler"] as const) {
 
 // Merge gate pass 1 on statewalker/statewalker-kernel#69 (H1): the browser server halves that cannot
 // start are an error in the notes view, not a view waiting forever.
-describe("launch configuration: browser, its server halves unable to start", () => {
-  let app: Launched;
-  beforeAll(async () => {
-    app = await launch("browser");
-  }, 60_000);
-  afterAll(async () => {
-    await app?.close();
-  });
+describe.skipIf(!runs("browser"))(
+  "launch configuration: browser, its server halves unable to start",
+  () => {
+    let app: Launched;
+    beforeAll(async () => {
+      app = await launch("browser");
+    }, 60_000);
+    afterAll(async () => {
+      await app?.close();
+    });
 
-  it("shows the failure in the notes view", async () => {
-    const context = await browser.newContext();
-    // No router ServiceWorker: the server halves cannot start.
-    await context.route("**/fragments-sw.js", (route) => route.abort());
-    const page = await context.newPage();
-    page.setDefaultTimeout(20_000);
-    await page.goto(app.url);
-    const view = page.getByTestId("notes-view");
-    await view.getByRole("alert").waitFor();
-    expect(await view.getByRole("alert").innerText()).toMatch(/server halves did not start/i);
-    await view.getByRole("textbox", { name: "Note" }).fill("no server");
-    await view.getByRole("button", { name: "Add note" }).click();
-    await expect
-      .poll(() => view.getByRole("alert").innerText())
-      .toMatch(/server halves did not start/i);
-    await context.close();
-  }, 120_000);
-});
+    it("shows the failure in the notes view", async () => {
+      const context = await browser.newContext();
+      // No router ServiceWorker: the server halves cannot start.
+      await context.route("**/fragments-sw.js", (route) => route.abort());
+      const page = await context.newPage();
+      page.setDefaultTimeout(20_000);
+      await page.goto(app.url);
+      const view = page.getByTestId("notes-view");
+      await view.getByRole("alert").waitFor();
+      expect(await view.getByRole("alert").innerText()).toMatch(/server halves did not start/i);
+      await view.getByRole("textbox", { name: "Note" }).fill("no server");
+      await view.getByRole("button", { name: "Add note" }).click();
+      await expect
+        .poll(() => view.getByRole("alert").innerText())
+        .toMatch(/server halves did not start/i);
+      await context.close();
+    }, 120_000);
+  },
+);
 
 // H3: a wrangler launch that fails after starting `wrangler dev` leaves no process behind.
-describe.skipIf(!HAS_WRANGLER)("a wrangler launch that fails", () => {
+describe.skipIf(!runs("wrangler"))("a wrangler launch that fails", () => {
   it("stops the wrangler dev it started", async () => {
+    // The workerd processes on the machine, by pid. Others (an earlier test's, still exiting, or
+    // another program's) may come and go: only those this launch starts must not survive it
+    // (statewalker/statewalker-platform#91).
     const workerd = () => {
       try {
-        return execFileSync("pgrep", ["-f", "workerd"], { encoding: "utf8" })
-          .trim()
-          .split("\n")
-          .filter(Boolean).length;
+        return new Set(
+          execFileSync("pgrep", ["-f", "workerd"], { encoding: "utf8" })
+            .trim()
+            .split("\n")
+            .filter(Boolean),
+        );
       } catch {
-        return 0;
+        return new Set<string>();
       }
     };
     const before = workerd();
+    const started = () => [...workerd()].filter((pid) => !before.has(pid));
     // The app's port is taken: the launch fails once its wrangler dev runs.
     const taken = createHttpServer();
     await new Promise<void>((done) => taken.listen(0, "127.0.0.1", done));
@@ -443,15 +447,16 @@ describe.skipIf(!HAS_WRANGLER)("a wrangler launch that fails", () => {
     } finally {
       await new Promise((done) => taken.close(done));
     }
-    for (let i = 0; i < 100 && workerd() > before; i++)
+    for (let i = 0; i < 100 && started().length > 0; i++)
       await new Promise((r) => setTimeout(r, 100));
-    expect(workerd()).toBe(before);
+    expect(started()).toEqual([]);
   }, 180_000);
 });
 
 // statewalker/statewalker-platform#89: a `browser` launch leaves its router ServiceWorker in the
 // origin; a later `node` launch on the same port must reach its own server, not that worker.
-describe("a node launch after a browser launch on the same origin", () => {
+// Run with node: the configuration whose server it checks.
+describe.skipIf(!runs("node"))("a node launch after a browser launch on the same origin", () => {
   it("reaches the node host, not the ServiceWorker the browser launch left", async () => {
     const context = await browser.newContext();
     const page = await context.newPage();
