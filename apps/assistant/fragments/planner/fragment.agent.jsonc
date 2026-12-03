@@ -1,0 +1,30 @@
+// The agent aspect of planner: one agent plugin on system.agents' agent-plugins point, with its
+// instructions, a skill and an agent. Data only: the model gets it at each step.
+{
+  "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
+  "extensions": [
+    {
+      "point": "agent-plugins",
+      "data": {
+        "name": "planner",
+        "description": "Plans a day from the todo list",
+        "instructions": "Read the todos with list-todos before planning; never add a todo without saying why.",
+        "skills": [
+          {
+            "name": "day-plan",
+            "description": "Order today's todos",
+            "instructions": "Group the todos by place, then order each group by urgency."
+          }
+        ],
+        "agents": [
+          {
+            "name": "organizer",
+            "description": "Sorts the todo list without changing it",
+            "instructions": "Only read: suggest an order, change nothing.",
+            "mode": "read-only"
+          }
+        ]
+      }
+    }
+  ]
+}

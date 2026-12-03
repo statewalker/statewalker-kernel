@@ -121,11 +121,12 @@ export const commandSchema = {
       additionalProperties: false,
       properties: {
         agent: {
-          description: "A harness tool, with its action kind.",
+          description:
+            'A harness tool, with its action kind; `ask: "always"` makes every agent call ask the user, whatever the policy allows.',
           type: "object",
           required: ["action"],
           additionalProperties: false,
-          properties: { action: { enum: ["read", "write", "admin"] } },
+          properties: { action: { enum: ["read", "write", "admin"] }, ask: { const: "always" } },
         },
         http: {
           description: "A REST endpoint (POST) at `path`, under the fragment's prefix.",

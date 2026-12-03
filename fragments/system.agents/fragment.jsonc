@@ -10,6 +10,7 @@
     "platform": "*"
   },
   "aspects": {
-    "client": {}
+    "client": {},
+    "agent": {}
   }
 }

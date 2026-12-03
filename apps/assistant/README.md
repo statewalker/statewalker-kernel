@@ -4,11 +4,15 @@
 
 The assistant demo of the platform (spec statewalker/statewalker-root#215, user story 64), private. It starts as the agents tracer (statewalker/statewalker-root#269): agent sessions on a fake model, whose tools are only the commands fragments expose to agents, called under the user's Allow/Ask/Block policy, with approvals reaching the user from any view. Agents ask the user through A2UI surfaces, and a fragment's server half places its own surface (statewalker/statewalker-root#270). It runs, with no account and no network, in each launch configuration: CellB in the browser, CellB on Node and `wrangler dev`.
 
-In the browser, the kernel loads the core fragments `system.profile`, `system.commands` (its bus gated by system.security), `system.security` (attended: an Ask waits for the user's answer), `system.agents` (the sessions, on the fake model, and the approvals), `system.workbench`, `system.a2ui`, `system.appearance`, `system.host`, `system.l10n` and, where server halves run, `system.tasks`. It then installs and enables the app's three baseline fragments:
+In the browser, the kernel loads the core fragments `system.profile`, `system.commands` (its bus gated by system.security), `system.security` (attended: an Ask waits for the user's answer), `system.agents` (the sessions, on the fake model, the approvals, the fragments' agent plugins and views' descriptions on request), `system.fragments` (the Fragments view: the catalog's fragments installed with the user's consent, an agent's proposals, and system.agents turned off and on), `system.workbench`, `system.a2ui`, `system.appearance`, `system.host`, `system.l10n` and, where server halves run, `system.tasks`. It then installs and enables the app's three baseline fragments:
 
 - `todos` contributes a Todos view and three commands: `list-todos` (exposed to agents as a read), `add-todo` (exposed as a write) and `clear-todos` (not exposed: the view's Clear button calls it for the user; no agent can).
 - `tally` has a server half: its fragment DO keeps a tally and sends its own A2UI surface (the count, "+1" and "Reset"). Its client half's Tally view (and activity bar entry) places that surface in system.a2ui as a server half's surface, and posts each of its events (the buttons' actions, which reach the surface's sender) to the DO, applying the update it answers (`GET /surface`, `POST /events`, `GET /state`; `fragments/tally/server/index.js`).
-- `chat` contributes a Chat view (and its activity bar entry): one agent session's events, a message field, and the session's mode. It reaches system.agents through the client API's `agents`; the session lives in system.agents, so closing the view leaves the turn running and reopening it shows the same session.
+- `chat` contributes a Chat view (and its activity bar entry): one agent session's events, its tools and agent plugins, a message field, and the session's mode. With system.agents turned off it says so, and picks a session up when it is on again. It reaches system.agents through the client API's `agents`; the session lives in system.agents, so closing the view leaves the turn running and reopening it shows the same session.
+
+The todos view also tells an agent what it shows, when the agent asks: an `agent-context` contribution whose reference reports its items. `call system.workbench/get-context` returns it, and nothing about the chat view, which describes nothing (statewalker/statewalker-root#271).
+
+`planner` is not in the baseline: the catalog offers it in the Fragments view. It has only an agent aspect, one agent plugin (instructions, a `day-plan` skill and an `organizer` agent) on system.agents' `agent-plugins` point. Installed, its plugin joins every session (the chat lists it; `plugins` asks the fake model for them); removed, it leaves. An agent may propose it: `call system.fragments/propose-install {"id":"org.statewalker.planner"}` always asks the user first, even with every action allowed, then opens the consent screen with the agent's reason; only the user's Install installs it.
 
 The default layout (`application.json`) opens the Todos and Chat views as tabs of the centre, the chat in front.
 
@@ -54,7 +58,18 @@ The build and the launch configurations are apps/notes' scripts run on this fold
 
 Headless (`ask-user` answering "unavailable" when no view follows the questions) is covered by system.agents' `ask-user.test.ts` (seam 1).
 
-system.agents' own tests (seam 1) cover the sessions, tools, modes, capabilities and approvals in detail.
+
+`tests/plugins.e2e.test.ts` (seam 2, statewalker/statewalker-root#271), in each launch configuration:
+
+| Test step | Feature |
+| --- | --- |
+| Install the planner from the Fragments view (the consent screen lists its plugin): the chat lists `org.statewalker.planner/planner` and `plugins` answers it; remove it: the plugin leaves the running session | Agent plugins carried by fragments, coming and going with them |
+| `call system.workbench/get-context` answers the todos view with its description and items, not the chat view; before it, no session event holds them | Workbench context only on request, only what views describe |
+| With every action allowed, `propose-install` still raises the approval; Allow opens the consent screen ("Proposed by: an agent: …"), nothing installed until Install; then the reply is `{"outcome":"installed"}` | An agent's install proposal always asks, and goes through the consent screen |
+| Declining that consent screen answers `declined` and installs nothing | The user alone installs |
+| Turn system.agents off in the Fragments view: the chat says agents are off, the todos view and commands work; a reload keeps it off; turned on, the chat has a session again | The platform without AI |
+
+system.agents' own tests (seam 1) cover the sessions, tools, modes, capabilities, approvals, plugins and view descriptions in detail.
 
 ## Internals
 
@@ -67,11 +82,12 @@ src/questions.tsx     the questions agents ask (ask-user), over any view
 fragments/todos/      a todo list: list-todos (agent read), add-todo (agent write), clear-todos (not exposed)
 fragments/chat/       the chat view of an agent session (the client API's agents)
 fragments/tally/      a server half placing its own A2UI surface, and its client half
+fragments/planner/    an agent plugin only (agent aspect), offered by the catalog
 scripts/              apps/notes' build and launch run on this folder
 tests/                the seam-2 browser tests
 ```
 
-`boot()` creates one slot bus for the kernel and system.security, system.security attended, system.commands with its gate, system.a2ui, and system.agents with the bus, system.security, the slot bus, the workbench's dialogs and notifications and system.a2ui's model (for `ask-user`), resolves system.agents' references to its module, then installs the client API with `agents`. The rest is apps/notes' boot, trimmed: no settings, fragment manager, placement or language picker.
+`boot()` creates one slot bus for the kernel and system.security, system.security attended, system.commands with its gate, system.a2ui, and system.agents with the bus, system.security, the slot bus, the workbench's dialogs and notifications and system.a2ui's model (for `ask-user`) (the workbench's `describe` is its `describeView`), resolves system.agents' references to its module, activates the agent aspect after the client aspect (and both for every fragment resolving later), creates system.fragments' manager over the app's catalog (`archives/index.json`), its module opening the Fragments view for an agent's proposal, then installs the client API with `agents`. The rest is apps/notes' boot, trimmed: no settings, placement or language picker.
 
 ## License
 

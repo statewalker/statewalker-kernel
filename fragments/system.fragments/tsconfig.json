@@ -24,7 +24,14 @@
     "declarationMap": true,
     "sourceMap": true,
     "noEmit": true,
-    "customConditions": ["source"]
+    "customConditions": ["source"],
+    // webrun-biscuit (through system.security, in the tests) publishes its sources under the
+    // `source` condition too; check against its declarations, not its sources.
+    "paths": {
+      "@statewalker/webrun-biscuit": [
+        "../system.security/node_modules/@statewalker/webrun-biscuit/dist/index.d.ts"
+      ]
+    }
   },
   "include": ["./src", "./client", "./tests"],
   "exclude": ["node_modules", "dist"]

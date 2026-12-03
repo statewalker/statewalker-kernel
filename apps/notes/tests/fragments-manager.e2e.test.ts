@@ -127,6 +127,48 @@ describe("the fragment manager view", () => {
     });
   });
 
+  it("turns system.agents off: notes works the same, and it stays off after a reload (statewalker-root#271)", async () => {
+    await withPage(async (page) => {
+      const agentsEnabled = () =>
+        page.evaluate(() =>
+          window.platform.kernel.slots
+            .getSnapshot(window.platform.slots.enabled)
+            .has("system.agents"),
+        );
+      await openFragments(page);
+      // The one core fragment the user may turn off; the app's list stays the app's fragments.
+      const agents = view(page).locator(
+        '[data-testid="optional-fragment"][data-fragment="system.agents"]',
+      );
+      await agents.getByRole("button", { name: "Turn off" }).click();
+      await agents.getByRole("button", { name: "Turn on" }).waitFor();
+      await expect(agentsEnabled()).resolves.toBe(false);
+      await expect(page.evaluate(() => window.platform.agents.available())).resolves.toBe(false);
+
+      // Notes works: the view, its command, the palette.
+      await page.locator(".dv-tab", { hasText: "Notes" }).click();
+      const notes = page.getByTestId("notes-view");
+      await notes.getByRole("textbox").fill("No AI today");
+      await notes.getByRole("button", { name: "Add note" }).click();
+      await notes.getByRole("listitem").filter({ hasText: "No AI today" }).waitFor();
+      await expect(
+        page.evaluate(() =>
+          window.platform.commands.call("org.statewalker.notes/add-note", { text: "Still here" }),
+        ),
+      ).resolves.toEqual({ count: 2 });
+
+      // A reload keeps it off, and notes starts as before.
+      await page.reload();
+      await page.getByTestId("workbench").waitFor();
+      await page.getByTestId("notes-view").waitFor();
+      await expect(agentsEnabled()).resolves.toBe(false);
+      await openFragments(page);
+      await agents.getByRole("button", { name: "Turn on" }).click();
+      await agents.getByRole("button", { name: "Turn off" }).waitFor();
+      await expect(page.evaluate(() => window.platform.agents.available())).resolves.toBe(true);
+    });
+  });
+
   it("shows what an archive asks for; declining changes nothing, accepting installs it", async () => {
     await withPage(async (page) => {
       await openFragments(page);

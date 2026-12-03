@@ -681,10 +681,14 @@ export function createKernel(options: KernelOptions): Kernel {
         const tags = readMigrations(fragment.files, fragment.manifest).migrations.map((m) => m.tag);
         await writeMigrationState(fragment.id, { applied: tags });
       }
+      // A disableable core fragment's `enabled` is the user's choice, read by the next start:
+      // kept as it was (on unless they turned it off), never reset in passing, so a start cut
+      // short before `enable` does not read as the user turning it off.
+      const disableable = fragment.core && DISABLEABLE_CORE.includes(fragment.id);
       await writeRecord(fragment.id, {
         version: fragment.manifest.version,
         archive: fragment.archive,
-        enabled: false,
+        enabled: disableable ? (await readRecord(fragment.id))?.enabled !== false : false,
       });
     }
     for (const fragment of result) join(installedFragmentsSlot, fragment);
@@ -848,8 +852,16 @@ export function createKernel(options: KernelOptions): Kernel {
     slots,
     dependentsOf,
     start: serial(async () => {
+      // A disableable core fragment the user disabled stays disabled: read before the install
+      // records it afresh. Every other core fragment is enabled, whatever the profile says.
+      const disabled = new Set<string>();
+      for (const id of DISABLEABLE_CORE) {
+        if ((await readRecord(id))?.enabled === false) disabled.add(id);
+      }
       const core = await install(options.core ?? [], true);
-      for (const fragment of core) await enable(fragment.id);
+      for (const fragment of core) {
+        if (!disabled.has(fragment.id)) await enable(fragment.id);
+      }
     }),
     install: serial((archives: readonly FragmentFiles[]) => install(archives, false)),
     check: serial(

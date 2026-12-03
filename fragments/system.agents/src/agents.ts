@@ -1,7 +1,7 @@
 // Agent sessions: the tools are the bus's `agent`-exposed commands (as harness tools), each turn
 // runs on the session's model, and every tool call goes through system.security's gate with a
 // capability issued to the session for that turn, under the user's Allow/Ask/Block policy.
-import type { ActivationContext } from "@statewalker/kernel.core";
+import type { ActivationContext, Extension } from "@statewalker/kernel.core";
 import type { Slots } from "@statewalker/shared-slots";
 import {
   type CommandBus,
@@ -19,6 +19,7 @@ import {
   type SystemSecurity,
 } from "@statewalker/system.security";
 import { type Requests, showApprovals } from "./approvals.js";
+import { AGENT_CONTEXT_POINT, AGENT_PLUGINS_POINT } from "./archive.js";
 import {
   type AgentQuestion,
   type AskContext,
@@ -34,6 +35,7 @@ import {
   type ModelTool,
   type ModelToolCall,
 } from "./model.js";
+import { type AgentPlugin, describeView, pluginOf, type ViewDescription } from "./plugins.js";
 
 /** How a session chooses its tools: `default` offers every agent-exposed command, `read-only` the read ones. */
 export type AgentMode = "default" | "read-only";
@@ -97,6 +99,8 @@ export interface AgentSession {
   setMode(mode: AgentMode): void;
   /** The tools offered now: the live agent-exposed commands the mode allows. */
   tools(): readonly AgentTool[];
+  /** The agent plugins now: those of the fragments there, given to the model at each step. */
+  plugins(): readonly AgentPlugin[];
   /** Every event so far. */
   events(): readonly AgentEvent[];
   /** Follow the events: called at once, then after each new one. Returns a disposer. */
@@ -115,11 +119,18 @@ export interface AgentSession {
 /** The sessions of system.agents. */
 export interface Agents {
   readonly modes: readonly AgentMode[];
+  /** Whether system.agents is active: sessions can start (false while it is disabled). */
+  available(): boolean;
+  /** The agent plugins of the fragments there (while the agent aspect is active). */
+  plugins(): readonly AgentPlugin[];
   /** Start a session (on the model given, else the fragment's). Throws while inactive. */
   start(options?: { readonly model?: AgentModel; readonly mode?: AgentMode }): AgentSession;
   sessions(): readonly AgentSession[];
   session(id: string): AgentSession | undefined;
-  /** Follow the sessions: called at once, then whenever one starts or closes. */
+  /**
+   * Follow the sessions: called at once, then whenever one starts or closes, the plugins change,
+   * or system.agents becomes available or not.
+   */
   observe(listener: (sessions: readonly AgentSession[]) => void): () => void;
   /** The questions (ask-user) waiting for the user, oldest first. */
   questions(): readonly AgentQuestion[];
@@ -177,7 +188,16 @@ export function createSystemAgents(options: SystemAgentsOptions): {
   readonly agents: Agents;
   /** The fragment's client module: a host resolves system.agents' references (`./index.js`) to it. */
   readonly module: AgentsModule;
+  /** The client aspect's activator body: sessions, approvals, the `agent-context` point. */
   activate(context: ActivationContext): () => void;
+  /** The agent aspect's activator body: the `agent-plugins` point. */
+  activateAgent(context: ActivationContext): () => void;
+  /**
+   * What `view` tells an agent about itself, from the `agent-context` point (undefined when
+   * nothing describes it, or system.agents is inactive): what `system.workbench/get-context`
+   * returns per view, read only when an agent asks.
+   */
+  describeView(view: string): Promise<ViewDescription | undefined>;
 } {
   const { commands, security, slots } = options;
   const defaultModel = options.model ?? createFakeModel();
@@ -188,6 +208,8 @@ export function createSystemAgents(options: SystemAgentsOptions): {
   });
   const listeners = new Set<(sessions: readonly AgentSession[]) => void>();
   let active = false;
+  let plugins: readonly AgentPlugin[] = [];
+  let contexts: readonly Extension[] = [];
   const notify = () => {
     const list = [...sessions.values()];
     for (const listener of listeners) listener(list);
@@ -299,7 +321,12 @@ export function createSystemAgents(options: SystemAgentsOptions): {
         capability = security.issue(principal, {
           permissions: offered.map((t) => toolPermission(t.id)),
         });
-        const next = await model.next({ messages, tools: offered, signal: controller.signal });
+        const next = await model.next({
+          messages,
+          tools: offered,
+          plugins,
+          signal: controller.signal,
+        });
         if (next.toolCalls?.length) {
           messages.push({
             role: "assistant",
@@ -334,6 +361,7 @@ export function createSystemAgents(options: SystemAgentsOptions): {
         emit({ type: "mode", mode });
       },
       tools: () => toolsOf(commands.list(), mode),
+      plugins: () => plugins,
       events: () => [...events],
       observe(listener) {
         watchers.add(listener);
@@ -390,6 +418,8 @@ export function createSystemAgents(options: SystemAgentsOptions): {
 
   const agents: Agents = {
     modes: AGENT_MODES,
+    available: () => active,
+    plugins: () => plugins,
     start(startOptions = {}) {
       if (!active) throw new Error("system.agents is not active: no agent session can start");
       const session = createSession(
@@ -415,8 +445,23 @@ export function createSystemAgents(options: SystemAgentsOptions): {
   return {
     agents,
     module: { askUser: (input, context) => questions.askUser(input, context) },
-    activate(_context) {
+    describeView: async (view) => (active ? describeView(contexts, view) : undefined),
+    activateAgent(context) {
+      const stop = context.extensions.observe(AGENT_PLUGINS_POINT, (all) => {
+        plugins = Object.freeze(all.map(pluginOf));
+        notify();
+      });
+      return () => {
+        stop();
+        plugins = [];
+        notify();
+      };
+    },
+    activate(context) {
       active = true;
+      const stopContexts = context.extensions.observe(AGENT_CONTEXT_POINT, (all) => {
+        contexts = all;
+      });
       const stopApprovals =
         options.dialogs || options.notifications
           ? showApprovals({
@@ -426,8 +471,11 @@ export function createSystemAgents(options: SystemAgentsOptions): {
               ...(options.notifications ? { notifications: options.notifications } : {}),
             })
           : () => {};
+      notify();
       return () => {
         active = false;
+        stopContexts();
+        contexts = [];
         stopApprovals();
         for (const session of sessions.values()) session.dispose();
         sessions.clear();

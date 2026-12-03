@@ -29,6 +29,11 @@ export function addTodo({ text }: { text: string }): { count: number } {
   return { count: items.length };
 }
 
+/** What the view tells an agent that asks (system.workbench/get-context): the items, nothing else. */
+export function todosContext(): { items: string[] } {
+  return { items: [...items] };
+}
+
 export function clearTodos(): Record<string, never> {
   set([]);
   return {};

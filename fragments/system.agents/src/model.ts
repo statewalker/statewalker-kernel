@@ -1,6 +1,7 @@
 // What a session asks a model, and the fake model every host runs by default (no account, no
 // network): a script of its own, documented in the README ("The fake model").
 import type { ActionKind } from "@statewalker/system.security";
+import type { AgentPlugin } from "./plugins.js";
 
 /** A tool as the model sees it: the harness tool's provider-safe name, its schema and labels. */
 export interface ModelTool {
@@ -48,6 +49,8 @@ export interface ModelStep {
 export interface ModelRequest {
   readonly messages: readonly ModelMessage[];
   readonly tools: readonly ModelTool[];
+  /** The agent plugins of the fragments there: their instructions, skills and agents. */
+  readonly plugins?: readonly AgentPlugin[];
   readonly signal?: AbortSignal;
 }
 
@@ -66,13 +69,14 @@ const CALL = /^call\s+(\S+)(?:\s+([\s\S]*))?$/;
  *   default). A tool it was not offered is called under the name given, so the session refuses it.
  * - After a tool's result: `<tool identity>: <result JSON>`, or `<tool> failed: <message>`.
  * - `tools`: the identities of the tools offered.
+ * - `plugins`: the identities of the agent plugins given, or `none`.
  * - Anything else: `You said: <text>`.
  */
 export function createFakeModel(): AgentModel {
   let calls = 0;
   return {
     id: "fake",
-    async next({ messages, tools }) {
+    async next({ messages, tools, plugins = [] }) {
       const last = messages.at(-1);
       const idOf = (name: string) => tools.find((t) => t.name === name)?.id ?? name;
       if (last?.role === "tool") {
@@ -84,6 +88,8 @@ export function createFakeModel(): AgentModel {
       }
       const text = last?.role === "user" ? last.content.trim() : "";
       if (text === "tools") return { text: `Tools: ${tools.map((t) => t.id).join(", ")}` };
+      if (text === "plugins")
+        return { text: `Plugins: ${plugins.map((p) => p.id).join(", ") || "none"}` };
       const call = CALL.exec(text);
       if (!call) return { text: `You said: ${text}` };
       const named = call[1] as string;

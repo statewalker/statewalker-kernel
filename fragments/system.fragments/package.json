@@ -55,6 +55,9 @@
     "@statewalker/ui.view.shadcn": "workspace:^"
   },
   "devDependencies": {
+    "@statewalker/shared-slots": "catalog:",
+    "@statewalker/system.commands": "workspace:^",
+    "@statewalker/system.security": "workspace:^",
     "@statewalker/system.workbench": "workspace:^",
     "@tailwindcss/cli": "catalog:",
     "@types/node": "catalog:",
