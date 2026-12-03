@@ -71,7 +71,8 @@ src/broker-client.ts   the sandbox's side of the port (no authority)
 src/protocol.ts        what crosses the ports
 src/origin.ts          a sandbox's random origin
 src/frame.ts           the shell's side of the iframe: created, handed its ports, asked to run scripts
-src/runtime.ts         the iframe's page: CellB running the script, the BROKER binding, the proxied fetch
+src/runtime.ts         the iframe's page: CellB running the script, the BROKER binding
+src/proxied-fetch.ts   the sandbox's global fetch, through the broker
 fragments/notebook/    the app fragment whose commands a sandbox can be granted
 scripts/build.mjs      the build (Vite library builds)
 scripts/serve.mjs      `pnpm start`

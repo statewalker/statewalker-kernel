@@ -9,25 +9,8 @@
 import { createProjectRuntime, WorkerEntrypoint, type WorkerModule } from "@statewalker/cellb";
 import { MemFilesApi } from "@statewalker/webrun-files-mem";
 import { type BrokerClient, connectBroker } from "./broker-client.js";
-import { CONNECT, type ProxiedResponse, READY, type RunResult } from "./protocol.js";
-
-/** The global `fetch`, through the broker: only granted origins answer. */
-function proxiedFetch(broker: BrokerClient): typeof fetch {
-  return async (input, init) => {
-    const request = new Request(input, init);
-    const body = request.body ? await request.arrayBuffer() : undefined;
-    const answer: ProxiedResponse = await broker.fetch(request.url, {
-      method: request.method,
-      headers: [...request.headers],
-      ...(body ? { body } : {}),
-    });
-    return new Response(answer.status === 204 || answer.status === 304 ? null : answer.body, {
-      status: answer.status,
-      statusText: answer.statusText,
-      headers: answer.headers as [string, string][],
-    });
-  };
-}
+import { CONNECT, READY, type RunResult } from "./protocol.js";
+import { proxiedFetch } from "./proxied-fetch.js";
 
 /** The `BROKER` binding's entrypoint: each method one broker request. */
 function brokerEntrypoint(broker: BrokerClient) {
