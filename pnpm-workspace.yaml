@@ -7,9 +7,9 @@ packages:
 
 catalog:
   "@changesets/cli": "^3.0.3"
-  "@json-render/core": ^0.22.0
+  "@json-render/core": ^0.23.2
   # React packages (packages-react/ only; packages/ stays React-free: scripts/check-no-react.mjs).
-  "@json-render/react": ^0.22.0
+  "@json-render/react": ^0.23.2
   "@radix-ui/react-alert-dialog": "^1.1.23"
   "@radix-ui/react-dialog": "^1.1.23"
   "@radix-ui/react-label": "^2.1.15"
@@ -39,7 +39,7 @@ catalog:
   vite: ^8.3.6
   tailwindcss: ^4.3.5
   "@tailwindcss/cli": ^4.3.5
-  playwright: 1.63.0
+  playwright: 1.65.1
   "idb-keyval": "^6.3.0"
   "@statewalker/webrun-builder": "^0.5.0"
   "@statewalker/vcs-utils-node": "^0.4.0"
@@ -85,7 +85,7 @@ catalog:
   turbo: ^2.11.7
   typescript: ^7.0.2
   vitest: ^5.0.3
-  zod: ^4.6.5
+  zod: ^4.0.0
   # system.a2ui: A2UI 1.0 is pinned (statewalker-root ADR 2026-11-20-a2ui-client-spec-layer); a newer
   # web_core is adopted by ticket.
   "@a2ui/web_core": 0.15.0
