@@ -50,6 +50,7 @@
     "@statewalker/system.security": "workspace:^"
   },
   "devDependencies": {
+    "@statewalker/system.a2ui": "workspace:^",
     "@types/node": "catalog:",
     "rimraf": "catalog:",
     "tsdown": "catalog:",

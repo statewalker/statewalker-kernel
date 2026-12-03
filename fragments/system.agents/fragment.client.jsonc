@@ -1,5 +1,6 @@
-// The client aspect of system.agents: the agent-context point views describe themselves on, and the
-// dialog and notification approvals are raised with. Kept equal to src/archive.ts by tests/fragment.test.ts.
+// The client aspect of system.agents: the agent-context point views describe themselves on, the
+// ask-user command, and the dialog and notification approvals are raised with.
+// Kept equal to src/archive.ts by tests/fragment.test.ts.
 {
   "$schema": "./node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
   "extensionPoints": {
@@ -20,6 +21,134 @@
     }
   },
   "extensions": [
+    {
+      "point": "commands",
+      "data": {
+        "operation": {
+          "operationId": "ask-user",
+          "summary": "Ask the user",
+          "description": "Ask the user a question, as a form generated from `question` and `fields`, or as an A2UI surface of your own (`surface`). The result is the answer: `answered` with the form's `values` (and the action), `dismissed`, `unavailable` when nobody can answer, or `refused` with the reasons the surface was not shown.",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "title": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "description": "The question's title."
+                    },
+                    "question": {
+                      "type": "string",
+                      "maxLength": 2000,
+                      "description": "The question, shown above the fields (one text field, `answer`, without fields)."
+                    },
+                    "fields": {
+                      "type": "object",
+                      "description": "The form's fields by name: the answer's `values` has the user's input under each.",
+                      "maxProperties": 20,
+                      "propertyNames": {
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "type": {
+                            "enum": ["string", "number", "boolean"]
+                          },
+                          "label": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "default": {
+                            "type": ["string", "number", "boolean"]
+                          }
+                        }
+                      }
+                    },
+                    "surface": {
+                      "type": "object",
+                      "description": "An A2UI 1.0 surface of the platform's catalog: its components (one with id `root`) and data model. A Button's action answers the question.",
+                      "additionalProperties": false,
+                      "required": ["components"],
+                      "properties": {
+                        "components": {
+                          "type": "array",
+                          "minItems": 1,
+                          "maxItems": 200,
+                          "items": {
+                            "type": "object",
+                            "required": ["id", "component"],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "component": {
+                                "type": "string"
+                              }
+                            },
+                            "additionalProperties": true
+                          }
+                        },
+                        "dataModel": {
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "The user's answer",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": ["status"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "status": {
+                        "enum": ["answered", "dismissed", "unavailable", "refused"]
+                      },
+                      "action": {
+                        "type": "string"
+                      },
+                      "context": {},
+                      "values": {},
+                      "reason": {
+                        "type": "string"
+                      },
+                      "errors": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "exposures": {
+          "agent": {
+            "action": "read"
+          }
+        }
+      },
+      "reference": {
+        "module": "./index.js",
+        "export": "askUser"
+      }
+    },
     {
       "point": "dialogs",
       "data": {

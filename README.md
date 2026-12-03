@@ -30,7 +30,7 @@ packages-attic/
   backbone.*  explorer.core  platform.node  webapp.*  workspace-vcs.core   published, not used by the platform
 apps/
   notes                                                      the notes demo: the shell tracer, in the browser (private)
-  assistant                                                  the assistant demo: agents on a fake model, tools, policy, approvals (private)
+  assistant                                                  the assistant demo: agents on a fake model, tools, policy, approvals, ask-user and server-half surfaces (private)
   sandbox                                                    untrusted code in a random-origin iframe behind a broker (private)
 scripts/                                                     maintenance scripts (see Reference)
 tests/                                                       repository-level tests (no-React rule, release coverage)

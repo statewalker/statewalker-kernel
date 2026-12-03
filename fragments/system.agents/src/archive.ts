@@ -2,6 +2,7 @@
 // the same documents as written on disk (a test keeps them equal), so the folder is the fragment
 // and the host gets its archive without reading files.
 import type { FragmentFiles } from "@statewalker/kernel.core";
+import { ASK_USER_COMMAND, askUserInputSchema, askUserOutputSchema } from "./ask-user.js";
 
 /** The fragment's id (a core fragment: the reserved `system.` prefix; the one that can be disabled). */
 export const SYSTEM_AGENTS_ID = "system.agents";
@@ -96,7 +97,7 @@ export const fragmentManifest = {
   version: "0.1.0",
   name: "Agents",
   description:
-    "Agent sessions using the agent-exposed commands as tools under the user's policy, their events and modes, and approvals from any view.",
+    "Agent sessions using the agent-exposed commands as tools under the user's policy, their events and modes, approvals from any view, and ask-user: questions to the user as A2UI surfaces.",
   engines: { platform: "*" },
   aspects: { client: {}, agent: {} },
 };
@@ -115,6 +116,26 @@ export const clientAspect = {
     },
   },
   extensions: [
+    {
+      point: "commands",
+      data: {
+        operation: {
+          operationId: ASK_USER_COMMAND,
+          summary: "Ask the user",
+          description:
+            "Ask the user a question, as a form generated from `question` and `fields`, or as an A2UI surface of your own (`surface`). The result is the answer: `answered` with the form's `values` (and the action), `dismissed`, `unavailable` when nobody can answer, or `refused` with the reasons the surface was not shown.",
+          requestBody: { content: { "application/json": { schema: askUserInputSchema } } },
+          responses: {
+            "200": {
+              description: "The user's answer",
+              content: { "application/json": { schema: askUserOutputSchema } },
+            },
+          },
+        },
+        exposures: { agent: { action: "read" } },
+      },
+      reference: { module: "./index.js", export: "askUser" },
+    },
     {
       point: "dialogs",
       data: {

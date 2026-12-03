@@ -1,5 +1,6 @@
 import { createKernel, type ExtensionReference } from "@statewalker/kernel.core";
 import { Slots } from "@statewalker/shared-slots";
+import { createSystemA2ui } from "@statewalker/system.a2ui";
 import {
   createSystemCommands,
   SYSTEM_COMMANDS_ID,
@@ -111,19 +112,22 @@ export function fakeRequests(): Requests & { readonly raised: Raised[]; open(): 
 export async function platform(
   archives: Record<string, string>[],
   handlers: Handlers = {},
-  options: { model?: AgentModel } = {},
+  options: { model?: AgentModel; surfaces?: boolean } = {},
 ) {
   const slots = new Slots();
   const security = createSystemSecurity({ slots, attended: true });
   const commands = createSystemCommands({ gate: security.gate });
   const dialogs = fakeRequests();
   const notifications = fakeRequests();
+  // system.a2ui's model, where ask-user places its surfaces (its basic catalog: no kernel needed).
+  const a2ui = options.surfaces === false ? undefined : createSystemA2ui({}).a2ui;
   const agents = createSystemAgents({
     commands: commands.bus,
     security,
     slots,
     dialogs,
     notifications,
+    ...(a2ui ? { surfaces: a2ui } : {}),
     ...(options.model ? { model: options.model } : {}),
   });
   const errors: unknown[] = [];
@@ -133,7 +137,10 @@ export async function platform(
     core: [systemCommandsArchive, systemSecurityArchive, systemAgentsArchive],
     onError: (_id, _aspect, error) => errors.push(error),
     resolvers: {
-      module: (ref, { contributor }) => handlers[contributor.id]?.[ref.export ?? "default"],
+      module: (ref, { contributor }) =>
+        contributor.id === SYSTEM_AGENTS_ID
+          ? (agents.module as unknown as Record<string, unknown>)[ref.export ?? "default"]
+          : handlers[contributor.id]?.[ref.export ?? "default"],
     },
     activators: {
       client: (f, context) =>
@@ -160,6 +167,7 @@ export async function platform(
     security,
     agents: agents.agents,
     describeView: agents.describeView,
+    a2ui,
     dialogs,
     notifications,
     errors,

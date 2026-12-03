@@ -1,0 +1,18 @@
+// The tally fragment of apps/assistant (statewalker/statewalker-root#270): a server half placing
+// its own A2UI surface. Its fragment DO keeps a tally and sends the surface (the count, "+1" and
+// "Reset" buttons); the client half places it in system.a2ui as a server half's surface and sends
+// each of its events back to the DO, which answers with the update.
+{
+  "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment.v1.schema.json",
+  "id": "org.statewalker.tally",
+  "version": "0.1.0",
+  "name": "Tally",
+  "description": "A tally kept by a server half, shown as the server half's own A2UI surface.",
+  "engines": {
+    "platform": "^0.1.0"
+  },
+  "aspects": {
+    "server": {},
+    "client": {}
+  }
+}

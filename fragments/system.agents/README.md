@@ -2,11 +2,11 @@
 
 ## What it is
 
-The core fragment that runs agent sessions. A session's tools are the commands fragments expose to agents (the `agent` exposure on system.commands' `commands` point), projected as harness tools; each turn runs on the session's model, a fake one by default; every tool call goes through system.security's gate with a capability issued to the session, under the user's Allow/Ask/Block policy. It streams each session's events, offers mode switching, and raises every approval the gate waits on as the workbench's dialog and notification at once, wherever the user is. It opens the `agent-context` point in its client aspect and the `agent-plugins` and `tools` points in its agent aspect: fragments' agent plugins (instructions, skills, agents) join every session while their fragment is there, and views describe themselves to an agent only when it asks (`system.workbench/get-context`). It is the one core fragment that can be disabled (the platform then runs without agents), and a private workspace package, `@statewalker/system.agents`, with no React, no DOM and no Node built-ins.
+The core fragment that runs agent sessions. A session's tools are the commands fragments expose to agents (the `agent` exposure on system.commands' `commands` point), projected as harness tools; each turn runs on the session's model, a fake one by default; every tool call goes through system.security's gate with a capability issued to the session, under the user's Allow/Ask/Block policy. It streams each session's events, offers mode switching, raises every approval the gate waits on as the workbench's dialog and notification at once, wherever the user is, and lets agents ask the user (`system.agents/ask-user`) through A2UI surfaces placed with system.a2ui. It opens the `agent-context` point in its client aspect and the `agent-plugins` and `tools` points in its agent aspect: fragments' agent plugins (instructions, skills, agents) join every session while their fragment is there, and views describe themselves to an agent only when it asks (`system.workbench/get-context`). It is the one core fragment that can be disabled (the platform then runs without agents), and a private workspace package, `@statewalker/system.agents`, with no React, no DOM and no Node built-ins.
 
 ## Why it exists
 
-ADR `2026-11-21-commands-exposures-and-agents` (statewalker-root) makes agent tools ordinary harness tools projected from `agent`-exposed commands, and `system.agents` the plumbing that mounts them, streams session events, shows approvals and questions from any view (a notification plus a dialog) and offers mode switching, with the chat UI a separate fragment. ADR `2026-11-20-kernel-and-core-fragments` gives it the `agent-plugins`, `tools` and `agent-context` points, and makes it the only core fragment that can be disabled. Spec statewalker-root#215 (user stories 23, 35, 36 and 64) asks for agents that use only the commands a fragment exposes and the user's policy allows, and approvals that reach the user from any view. This is its tracer (statewalker-root#269): sessions, tools, policy and approvals end to end on a fake model; `ask-user` and A2UI surfaces (statewalker-root#270), agent plugins and workbench context (statewalker-root#271) and a real model behind a proxy (statewalker-root#272) build on it.
+ADR `2026-11-21-commands-exposures-and-agents` (statewalker-root) makes agent tools ordinary harness tools projected from `agent`-exposed commands, and `system.agents` the plumbing that mounts them, streams session events, shows approvals and questions from any view (a notification plus a dialog) and offers mode switching, with the chat UI a separate fragment. ADR `2026-11-20-kernel-and-core-fragments` gives it the `agent-plugins`, `tools` and `agent-context` points, and makes it the only core fragment that can be disabled. Spec statewalker-root#215 (user stories 23, 35, 36 and 64) asks for agents that use only the commands a fragment exposes and the user's policy allows, and approvals that reach the user from any view. Its tracer (statewalker-root#269) brought sessions, tools, policy and approvals end to end on a fake model; statewalker-root#270 added `ask-user` and its A2UI surfaces; agent plugins and workbench context (statewalker-root#271) and a real model behind a proxy (statewalker-root#272) build on it.
 
 ## How to use
 
@@ -22,9 +22,10 @@ import {
 | Export | Provides |
 | --- | --- |
 | `systemAgentsArchive`, `SYSTEM_AGENTS_ID`, `AGENT_PLUGINS_POINT`, `TOOLS_POINT`, `AGENT_CONTEXT_POINT` | The fragment's files (`fragment.jsonc`, `fragment.client.jsonc`, `fragment.agent.jsonc`), for `createKernel({ core })`. |
-| `createSystemAgents({ commands, security, slots, model?, dialogs?, notifications?, locale? })` → `{ agents, activate, activateAgent, describeView }` | The fragment's code, held by the host: the bus, system.security (it issues the sessions' capabilities), the kernel's slot bus (where system.security publishes its approvals), the model of new sessions (`createFakeModel()` by default), and the workbench's dialogs and notifications (approvals are raised there). |
+| `createSystemAgents({ commands, security, slots, model?, dialogs?, notifications?, surfaces?, locale? })` → `{ agents, module, activate, activateAgent, describeView }` | The fragment's code, held by the host: the bus, system.security (it issues the sessions' capabilities), the kernel's slot bus (where system.security publishes its approvals), the model of new sessions (`createFakeModel()` by default), the workbench's dialogs and notifications (approvals are raised there), and system.a2ui's model (`surfaces`: ask-user places its surfaces there). `module` is the fragment's client module: the host resolves system.agents' references (`./index.js`) to it, so `ask-user` runs in its process. |
 | `activateAgent(context)`, `describeView(view)` | The agent aspect's activator body (follows `agent-plugins`); what `view` tells an agent (`{ description?, state? }`, undefined when nothing describes it or the fragment is inactive), for the workbench's `describe`. |
-| `Agents` | `modes`, `available()`, `plugins()`, `start({ model?, mode? })`, `sessions()`, `session(id)`, `observe(listener)`. `start` throws while the fragment is inactive; `available()` says whether it is. |
+| `Agents` | `modes`, `available()`, `plugins()`, `start({ model?, mode? })`, `sessions()`, `session(id)`, `observe(listener)`, `questions()`, `observeQuestions(listener)`, `dismissQuestion(id)`. `start` throws while the fragment is inactive; `available()` says whether it is. |
+| `AgentQuestion`, `AskUserInput`, `AskUserResult`, `QuestionSurfaces`, `ASK_USER_COMMAND`, `askUserInputSchema`, `askUserOutputSchema` | `ask-user`: a question waiting for the user, the tool's input and result, the part of system.a2ui's model it uses, and its schemas. |
 | `AgentSession` | `id`, `model`, `mode()`, `setMode(mode)`, `tools()`, `plugins()`, `events()`, `observe(listener)`, `busy()`, `send(text)` (resolves once the turn ends), `close()`. |
 | `AgentEvent`, `AgentMode`, `AgentTool`, `AGENT_MODES` | The events of a session, its modes (`default`, `read-only`) and the tools it offers. |
 | `AgentModel`, `ModelRequest`, `ModelStep`, `ModelMessage`, `ModelTool`, `ModelToolCall`, `createFakeModel()` | The model a session runs on, and the fake one. |
@@ -63,6 +64,25 @@ const kernel = createKernel({
 installClient({ commands: commands.bus, agents: agents.agents /* , … */ });
 ```
 
+For `ask-user`, the host also gives system.a2ui's model (`surfaces: a2ui.a2ui`), resolves system.agents' references to `agents.module`, and shows the questions over any view (apps/assistant's `src/questions.tsx`):
+
+```tsx
+const a2ui = createSystemA2ui({ commands: commands.bus });
+const agents = createSystemAgents({ /* … */ surfaces: a2ui.a2ui });
+// resolvers.module: system.agents → agents.module[ref.export]
+
+function QuestionsView({ agents }: { agents: Agents }) {
+  const [questions, setQuestions] = useState(() => agents.questions());
+  useEffect(() => agents.observeQuestions(setQuestions), [agents]); // following them: attended
+  return questions.map((q) => (
+    <section key={q.id} role="dialog" aria-label={q.title}>
+      <A2uiSurfaceView surfaceId={q.surfaceId} />
+      <button onClick={() => agents.dismissQuestion(q.id)}>Dismiss</button>
+    </section>
+  ));
+}
+```
+
 A chat view (another fragment) reaches the sessions through the client API:
 
 ```ts
@@ -87,6 +107,7 @@ A session keeps the conversation in a provider-neutral form (`ModelMessage`: use
 | `user`, `assistant` | The user's message; the model's text. |
 | `tool-call` | The model asked for a tool: `tool` (its identity, or the name given when it is not a tool), `name`, `input`. |
 | `approval` | The call waits on the user (system.security's approval id): from `approvalsSlot`, the approvals whose principal is this session. |
+| `question` | The call (`ask-user`) waits on the user's answer to a question: `question` (its id) and `title`. |
 | `tool-result`, `tool-error` | The call's output; or why it failed: `unknown-tool` (not offered), else the bus's kind (`forbidden` for a refusal by the gate, `invalid-input`, `declared-error`, …) with its message. The model gets the same, as a tool result marked as an error. |
 | `mode` | The mode changed. |
 | `error` | The turn failed (the model threw), or ran out of steps. |
@@ -104,6 +125,19 @@ At each model step the session holds one capability, issued by system.security t
 ### Approvals from any view
 
 While active, system.agents follows system.security's `approvalsSlot`. Each new approval is raised at once as the workbench's notification `system.agents/approval-requested` (severity `warning`) and dialog `system.agents/approval`, both declared in this fragment's `fragment.client.jsonc`, both with Allow and Deny, their texts filled from `tool`, `principal` (`agent <session id>`), `input` (JSON, cut to 200 characters), `action` and `reason`. The workbench shows them over any view. Allow or Deny in either answers system.security and dismisses the other. Dismissing one (Escape, the close button) leaves the other open, so an agent never waits unnoticed; dismissing both denies the call, so a turn never waits on an approval nobody can see. An approval that leaves the slot otherwise (answered through the API, refused on revocation or deactivation) dismisses both. Approvals of every principal are shown (agents, peers and sandboxes share the gate), and deactivating system.agents dismisses what it raised.
+
+### Asking the user (`ask-user`)
+
+Humans are tools (ADR `2026-11-21-commands-exposures-and-agents`, §6). `system.agents/ask-user` is a command of this fragment (declared in `fragment.client.jsonc`, its handler `module.askUser`), exposed to agents as a `read`, so the `read-only` mode offers it too; like every tool, it is offered and called through the gate under the user's policy. It takes either:
+
+- a **question schema**: `title?`, `question?` and `fields?` (by name: `type` `string`, `number` or `boolean`, `label?`, `default?`; at most 20). system.agents generates the form: the question as a `Text`, a `TextField` (or a `CheckBox`) bound to `/<name>` per field (one text field `answer` when there are no fields), and a Submit button;
+- or **an A2UI surface of its own**: `title?` and `surface: { components, dataModel? }`, components of the platform's catalog, one with id `root`. Any of its buttons' actions answers.
+
+The surface is placed in system.a2ui as the agent's surface (`origin: "agent"`, the session's capability as its `caller`, so its catalog components' events go through the gate as the agent), under the id `ask-<question id>`, with system.agents as its sender (`process`'s `onAction`). system.a2ui validates it strictly: a surface with an unknown component, raw HTML or an undeclared prop is not shown at all, and the agent gets `refused` with the reasons.
+
+The result is the answer: `{ status: "answered", action, context?, values }` (`values` is the surface's data model when answered: the form's values by field name, numbers as numbers), `{ status: "dismissed" }` (the user dismissed it, or the surface was removed), `{ status: "unavailable", reason }` or `{ status: "refused", errors }`. Answered or dismissed, the surface goes (from the dock too).
+
+The questions waiting are listed by `questions()` and followed by `observeQuestions`: a view showing them follows them. **Headless**, with no such view (or no `surfaces` given), nobody can answer: `ask-user` answers `unavailable` at once, never waiting. A session closing, or system.agents deactivating, withdraws its questions and their surfaces.
 
 ### The fake model
 
@@ -129,7 +163,7 @@ system.agents is the one core fragment the kernel lets the user disable (system.
 
 ### Correspondence with the harness (statewalker-ai)
 
-The harness packages (`ai-sessions`, `ai-definitions`, `ai-access`) are not on npm, so this fragment follows their model without depending on them: tools are the harness tool documents system.commands projects; the capability is attenuable Biscuit, one per session, narrowed to the tools offered; the modes are a first cut of the harness's (no rule layers, no "approve for this session"); approvals are the gate's, answered once. `input_requests` (`ask-user`) come with statewalker-root#270.
+The harness packages (`ai-sessions`, `ai-definitions`, `ai-access`) are not on npm, so this fragment follows their model without depending on them: tools are the harness tool documents system.commands projects; the capability is attenuable Biscuit, one per session, narrowed to the tools offered; the modes are a first cut of the harness's (no rule layers, no "approve for this session"); approvals are the gate's, answered once. `ask-user` stands for the harness's `input_requests`: a request for the user's input, its answer the tool's result, "unavailable" when nobody can answer.
 
 ### Threat model
 
@@ -143,6 +177,8 @@ The harness packages (`ai-sessions`, `ai-definitions`, `ai-access`) are not on n
 | An approval is never missed | It is raised as a dialog and a notification at once; dismissing one keeps the other; dismissing both denies it. | `approvals.test.ts` |
 | Plugins and context add no authority | A plugin is data given to the model; the tools stay the agent-exposed commands. A view's state is read only through `get-context`, a read tool under the policy. | `plugins.test.ts`, `context.test.ts` "runs no view code and sends nothing to the model unless asked" |
 | No authority left behind | Closing a session or deactivating the fragment revokes its capability and refuses its waiting calls. | `sessions.test.ts` "a capability lives for one turn", "the fragment's lifecycle" |
+| An agent's question injects no code | `ask-user`'s surface goes through system.a2ui's strict validation as an agent's surface; a refused one is not shown; its events run as the agent | `ask-user.test.ts` "refuses an agent surface with an unknown component or raw HTML"; the assistant's `surfaces.e2e.test.ts` |
+| A question never waits unseen | Without a view following the questions, `ask-user` answers `unavailable`; closing the session or deactivating withdraws it | `ask-user.test.ts` "headless …", "closing the session withdraws …", "deactivating …" |
 
 **Not covered yet:** agents never get secret values (statewalker-root#272 puts the model's key behind a proxy; no tool here reads secrets); the policy and the sessions live in memory; sessions run in the page, so a reload ends them; tool outputs are given to the model as they come, unredacted.
 
@@ -152,6 +188,7 @@ The harness packages (`ai-sessions`, `ai-definitions`, `ai-access`) are not on n
 - `@statewalker/system.commands`: the bus, the harness tool projection and provider-safe names, `toolPermission`.
 - `@statewalker/system.security`: capabilities, the approvals slot and their answers.
 - `@statewalker/shared-slots`: following the approvals.
+- system.a2ui's model, given by the host (`surfaces`), typed structurally (`QuestionSurfaces`): no dependency; the tests use `@statewalker/system.a2ui` (a dev dependency).
 
 ## License
 

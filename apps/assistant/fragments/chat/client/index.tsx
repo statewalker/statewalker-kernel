@@ -32,6 +32,8 @@ function line(event: ClientAgentEvent): { who: string; text: string } {
       return { who: "Tool call", text: `${event.tool} ${json(event.input)}` };
     case "approval":
       return { who: "Waiting", text: `${event.tool} waits for your approval` };
+    case "question":
+      return { who: "Question", text: `${String(event.title)}: waits for your answer` };
     case "tool-result":
       return { who: "Tool result", text: `${event.tool} ${json(event.output)}` };
     case "tool-error":

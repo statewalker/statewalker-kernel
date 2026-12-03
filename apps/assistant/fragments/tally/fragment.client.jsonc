@@ -1,0 +1,17 @@
+// The client aspect of tally: the Tally view (and its activity bar entry), which places the
+// server half's surface. Its code is client/index.js, built from client/index.tsx with React and
+// system.a2ui left to the shell's import map; its CSS is client/index.css.
+{
+  "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
+  "extensions": [
+    {
+      "point": "views",
+      "data": { "id": "tally", "title": "Tally" },
+      "reference": { "module": "./index.js", "export": "TallyView" }
+    },
+    {
+      "point": "activitybar",
+      "data": { "id": "tally", "title": "Tally", "view": "org.statewalker.tally/tally" }
+    }
+  ]
+}

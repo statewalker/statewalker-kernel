@@ -5,7 +5,7 @@
   "id": "system.agents",
   "version": "0.1.0",
   "name": "Agents",
-  "description": "Agent sessions using the agent-exposed commands as tools under the user's policy, their events and modes, and approvals from any view.",
+  "description": "Agent sessions using the agent-exposed commands as tools under the user's policy, their events and modes, approvals from any view, and ask-user: questions to the user as A2UI surfaces.",
   "engines": {
     "platform": "*"
   },
