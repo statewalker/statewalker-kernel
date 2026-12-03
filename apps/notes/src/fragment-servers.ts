@@ -55,10 +55,16 @@ export interface LaunchConfig {
   readonly bindings?: readonly string[];
   /**
    * `server` only: the server runs the version of a server half an upgrade or a rollback swaps in
-   * (`POST /_launch/fragments/<id>/version`, statewalker-root#262; `node`). Without it, the server
-   * runs one version of each (`wrangler`, `celld`), and such fragments are not upgraded.
+   * (`POST /_launch/fragments/<id>/version`, statewalker-root#262 and #543; `node`, `wrangler`,
+   * `celld`). Without it, the server runs one version of each, and such fragments are not upgraded.
    */
   readonly versions?: boolean;
+  /**
+   * With `versions`: the class migration keys the server's runtime applies (`celld`:
+   * `new_sqlite_classes`). An upgrade bringing a migration with another key is refused. None:
+   * every key.
+   */
+  readonly classMigrations?: readonly string[];
 }
 
 /** The archive a profile records for fragment `id`, as `startFragmentServers` asks for it. */

@@ -11,6 +11,7 @@
 import {
   activeFragmentsSlot,
   archiveHash,
+  type ClassMigration,
   DISABLEABLE_CORE,
   type ExtensionDeclaration,
   enabledFragmentsSlot,
@@ -137,6 +138,13 @@ export interface UpgradeSummary extends ConsentSummary {
   readonly deletes: readonly string[];
   /** Whether the upgrade can be rolled back afterwards: only when it runs no migration. */
   readonly rollback: boolean;
+}
+
+/** What an upgrade brings, as the host's `upgradeRefusal` sees it. */
+export interface UpgradeTarget {
+  readonly version: string;
+  /** The class migrations of the new version the installed one lacks, in order. */
+  readonly migrations: readonly ClassMigration[];
 }
 
 /** A later version of an installed fragment the catalog offers. */
@@ -276,9 +284,11 @@ export function createFragmentManager(options: {
   catalog?: FragmentCatalog;
   /**
    * Why the host cannot upgrade or roll back `fragment` (a host that cannot run another version
-   * of its server half), or undefined when it can.
+   * of its server half), or undefined when it can. For an upgrade, `target` is the version
+   * offered and the migrations it brings that the installed version lacks: a host that cannot
+   * apply one of them (celld: no class renames or deletions) refuses it, saying why.
    */
-  upgradeRefusal?: (fragment: InstalledFragment) => string | undefined;
+  upgradeRefusal?: (fragment: InstalledFragment, target?: UpgradeTarget) => string | undefined;
 }): FragmentManager {
   const { kernel, catalog, platform, upgradeRefusal } = options;
   const installed = () => kernel.slots.getSnapshot(installedFragmentsSlot);
@@ -520,18 +530,22 @@ export function createFragmentManager(options: {
     const current = installed().get(id);
     const root = await describe(input, source);
     const known = new Set(current ? migrationsOf(current.files).map((m) => m.tag) : []);
-    const migrations: MigrationSummary[] = migrationsOf(root.draft.files)
-      .filter((m) => !known.has(m.tag))
-      .map((m) => ({
-        tag: m.tag,
-        created: [...(m.new_sqlite_classes ?? []), ...(m.new_classes ?? [])],
-        renamed: (m.renamed_classes ?? []).map(({ from, to }) => ({ from, to })),
-        deleted: [...(m.deleted_classes ?? [])],
-      }));
+    const added = migrationsOf(root.draft.files).filter((m) => !known.has(m.tag));
+    const migrations: MigrationSummary[] = added.map((m) => ({
+      tag: m.tag,
+      created: [...(m.new_sqlite_classes ?? []), ...(m.new_classes ?? [])],
+      renamed: (m.renamed_classes ?? []).map(({ from, to }) => ({ from, to })),
+      deleted: [...(m.deleted_classes ?? [])],
+    }));
     const refusals: Refusal[] = root.manifest
       ? await kernel.checkUpgrade(id, root.draft.files)
       : [root.refusal];
-    const hostReason = current && upgradeRefusal?.(current);
+    const hostReason =
+      current &&
+      upgradeRefusal?.(current, {
+        version: root.manifest?.version ?? "",
+        migrations: added,
+      });
     if (hostReason) refusals.push({ id, code: "host-refuses", message: hostReason });
     const enabled = kernel.slots.getSnapshot(enabledFragmentsSlot);
     const requires: RequirementSummary[] = Object.entries(root.manifest?.requires ?? {}).map(
