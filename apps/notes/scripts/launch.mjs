@@ -15,6 +15,19 @@
 //
 //   node scripts/launch.mjs <browser|node|wrangler|celld> [--port 4173] [--data <dir>] [--peer-id <id>]
 //
+// Discovery and the endpoints (statewalker/statewalker-root#260), on `node` and `wrangler` here (on
+// `browser`, the ServiceWorker: src/fragments-sw.ts), each also under `/peers/<peer-id>/`:
+//
+//   GET  /.well-known/host.json                   this host: runtime, version, bindings, limits
+//   GET  /fragments/<id>/.well-known/openapi.json the archive's catalogue; no server half reached
+//   GET  /fragments/.well-known/index.json        \
+//   POST /fragments/<id>/<http path>               > relayed to an open page of the app, which
+//   POST /fragments/<id>/.well-known/mcp           | answers from the bus as the caller's
+//   POST /.well-known/mcp                         /  capability allows (src/endpoints.ts)
+//
+// The page holds `GET /_launch/endpoints` (an event stream of `{ id, request }`) and posts each
+// answer to `/_launch/endpoints/<id>`. With no page open, the relayed endpoints answer 503.
+//
 // `launch(mode, options)` is the same for the tests.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -63,6 +76,8 @@ const { parseJsonc } = await import("@statewalker/kernel.core").catch((error) =>
   fail(error?.code === "ERR_MODULE_NOT_FOUND" ? notBuilt("@statewalker/kernel.core") : error),
 );
 const { coreServerFragments } = await import("./core-fragments.mjs");
+const { catalogueHttpPaths, endpointRoute, ownPath } = await import("@statewalker/system.commands");
+const PLATFORM = JSON.parse(readFileSync(join(ROOT, "platform.json"), "utf8"));
 
 /** Run from the command line, a message and exit 1; imported (the tests), a thrown error. */
 function fail(error) {
@@ -326,6 +341,178 @@ function fragmentOf(pathname, peerId) {
   } catch {
     return undefined;
   }
+}
+
+/** A fragment's catalogue in its built archive (`archives/<id>/openapi.json`), or undefined. */
+function catalogueOf(id) {
+  if (!/^[a-z0-9][a-z0-9._-]*$/.test(id)) return undefined;
+  const file = join(DIST, "archives", id, "openapi.json");
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
+}
+
+/** The endpoint a request names (statewalker-root#260), a `/peers/<self>/…` path read as the plain one. */
+function endpointOf(request, peerId) {
+  const path = ownPath(new URL(request.url).pathname, peerId);
+  return endpointRoute(path, request.method, (id) => catalogueHttpPaths(catalogueOf(id)));
+}
+
+const jsonResponse = (body, status = 200) =>
+  new Response(JSON.stringify(body, null, 2), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+
+/** This host's description: CellB's on `node`, wrangler's on `wrangler`, and the platform's. */
+async function hostJson(mode, bindings) {
+  const cellb = await import("@statewalker/cellb");
+  let description;
+  if (mode === "node") {
+    // The fragment host gives its projects module loading and service bindings between fragments.
+    description = await cellb.hostDescription({
+      runtime: "cellb-node",
+      host: { loadModules: true, services: true },
+    });
+  } else {
+    const wrangler = JSON.parse(
+      readFileSync(join(ROOT, "node_modules", "wrangler", "package.json"), "utf8"),
+    );
+    const note = "as wrangler dev runs it (some bindings reach Cloudflare's own services)";
+    description = {
+      $schema: cellb.HOST_DESCRIPTION_SCHEMA,
+      runtime: "wrangler",
+      version: wrangler.version,
+      bindings: Object.fromEntries(cellb.BINDING_KINDS.map((k) => [k, { supported: true, note }])),
+      supported: [...cellb.BINDING_KINDS],
+      unsupported: [],
+      compatibilityFlags: [],
+      limits: {},
+    };
+  }
+  return jsonResponse({ ...description, platform: { version: PLATFORM.version, bindings } });
+}
+
+/** The host's answer to its own documents: host.json, a fragment's openapi.json. */
+async function ownDocument(route, mode, bindings) {
+  if (route.kind === "host") return hostJson(mode, bindings);
+  const catalogue = catalogueOf(route.fragment);
+  return catalogue
+    ? jsonResponse(catalogue)
+    : new Response(`no catalogue for fragment "${route.fragment}" on this host`, {
+        status: 404,
+        headers: { "content-type": "text/plain" },
+      });
+}
+
+const ENDPOINTS_STREAM = "/_launch/endpoints";
+const ENDPOINT_ANSWER = /^\/_launch\/endpoints\/([^/]+)$/;
+const RELAY_TIMEOUT = 30_000;
+
+/**
+ * The relay to the app's open pages (statewalker-root#260): each page holds an event stream; a
+ * relayed request goes to the page that connected last, and waits for its answer.
+ */
+function createRelay() {
+  const pages = [];
+  const waiting = new Map();
+  const encoder = new TextEncoder();
+  return {
+    /** `GET /_launch/endpoints`: the page's event stream. */
+    stream() {
+      let page;
+      const body = new ReadableStream({
+        start(controller) {
+          page = {
+            send: (event) =>
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)),
+            close: () => {
+              try {
+                controller.close();
+              } catch {}
+            },
+          };
+          pages.push(page);
+          controller.enqueue(encoder.encode(": connected\n\n"));
+        },
+        cancel() {
+          const i = pages.indexOf(page);
+          if (i >= 0) pages.splice(i, 1);
+        },
+      });
+      return new Response(body, {
+        headers: {
+          "content-type": "text/event-stream",
+          "cache-control": "no-store",
+          connection: "keep-alive",
+        },
+      });
+    },
+    /** `POST /_launch/endpoints/<id>`: a page's answer. */
+    async answer(id, request) {
+      const pending = waiting.get(id);
+      if (!pending) return new Response("no such request waits", { status: 404 });
+      waiting.delete(id);
+      pending(await request.json());
+      return new Response(null, { status: 204 });
+    },
+    /** A request for the shell, answered by an open page. */
+    async relay(request) {
+      const page = pages[pages.length - 1];
+      if (!page)
+        return new Response("no page of the app is open to answer this request", {
+          status: 503,
+          headers: { "content-type": "text/plain" },
+        });
+      const id = randomUUID();
+      const body =
+        request.method === "GET" || request.method === "HEAD" ? "" : await request.text();
+      const relayed = {
+        method: request.method,
+        url: request.url,
+        headers: [...request.headers],
+        ...(body !== "" ? { body } : {}),
+      };
+      const answered = new Promise((resolve) => {
+        waiting.set(id, resolve);
+        setTimeout(() => {
+          if (waiting.delete(id)) resolve(undefined);
+        }, RELAY_TIMEOUT).unref();
+      });
+      page.send({ id, request: relayed });
+      const response = await answered;
+      if (!response)
+        return new Response("the page did not answer in time", {
+          status: 504,
+          headers: { "content-type": "text/plain" },
+        });
+      const empty = response.status === 202 || response.status === 204;
+      return new Response(empty && response.body === "" ? null : response.body, {
+        status: response.status,
+        headers: response.headers,
+      });
+    },
+    close() {
+      for (const page of pages.splice(0)) page.close();
+    },
+  };
+}
+
+/**
+ * The endpoints' share of a server host's requests: the host's own documents, the relayed
+ * endpoints and the relay's own paths. Undefined for any other request. Same guards as the
+ * server halves: this app's pages, or a caller that is no browser page of another site.
+ */
+async function answerEndpoints(request, { mode, peerId, relay, bindings }) {
+  const { pathname } = new URL(request.url);
+  const answering = ENDPOINT_ANSWER.exec(pathname);
+  const route =
+    pathname === ENDPOINTS_STREAM || answering ? undefined : endpointOf(request, peerId);
+  if (!route && pathname !== ENDPOINTS_STREAM && !answering) return undefined;
+  if (fromElsewhere(request)) return refusedElsewhere();
+  if (simplePost(request)) return refusedSimple();
+  if (pathname === ENDPOINTS_STREAM) return relay.stream();
+  if (answering) return relay.answer(decodeURIComponent(answering[1]), request);
+  if (route.kind === "host" || route.kind === "openapi") return ownDocument(route, mode, bindings);
+  return relay.relay(request);
 }
 
 async function freePort() {
@@ -596,6 +783,8 @@ export async function launch(mode, options = {}) {
       });
       await jobs.start();
     }
+    const relay = createRelay();
+    const bindings = jobs ? ["host-jobs"] : [];
     const server = await serveStatic(DIST, port, {
       launch: {
         fragments: "server",
@@ -603,6 +792,8 @@ export async function launch(mode, options = {}) {
         ...(jobs ? { bindings: ["host-jobs"] } : {}),
       },
       handle: async (request) => {
+        const endpoint = await answerEndpoints(request, { mode, peerId, relay, bindings });
+        if (endpoint) return endpoint;
         const { pathname } = new URL(request.url);
         const ours = fragmentOf(pathname, peerId) !== undefined || pathname.startsWith("/_launch/");
         if (!ours) return undefined;
@@ -642,6 +833,7 @@ export async function launch(mode, options = {}) {
       host,
       setEnabled: (id, on) => (on ? host.enable(id) : host.disable(id)),
       async close() {
+        relay.close();
         await server.close();
         await jobs?.stop();
         await host.close();
@@ -673,12 +865,15 @@ export async function launch(mode, options = {}) {
       for (const w of workers.values()) await w.close();
     };
     let server;
+    const relay = createRelay();
     try {
       for (const fragment of fragments.values())
         workers.set(fragment.id, await devServer(fragment, { persistTo: state, secret }));
       server = await serveStatic(DIST, port, {
         launch: { fragments: "server", ...(peerId ? { peerId } : {}) },
         handle: async (request) => {
+          const endpoint = await answerEndpoints(request, { mode, peerId, relay, bindings: [] });
+          if (endpoint) return endpoint;
           const removing = removeDataOf(request);
           if (removing !== undefined)
             return answerRemoveData(request, removing, (id) => fragments.has(id), removeData);
@@ -735,6 +930,7 @@ export async function launch(mode, options = {}) {
         else disabled.add(id);
       },
       async close() {
+        relay.close();
         await server.close();
         await stopWorkers();
       },

@@ -24,7 +24,7 @@ import {
 | --- | --- |
 | `systemSecurityArchive`, `SYSTEM_SECURITY_ID`, `CAPABILITIES_POINT` | The fragment's files (`fragment.jsonc`, `fragment.client.jsonc`), for `createKernel({ core })`. |
 | `createSystemSecurity({ slots?, attended? })` → `SystemSecurity` | The fragment's code, held only by the host (system code). |
-| `SystemSecurity` | `issue(principal, grant)`, `revoke(capability)`, `policy()`, `setPolicy(policy)`, `approvals()`, `answer(id, "allow" \| "deny")`, `gate`, `activate(context)`. |
+| `SystemSecurity` | `issue(principal, grant)`, `revoke(capability)`, `policy()`, `setPolicy(policy)`, `approvals()`, `answer(id, "allow" \| "deny")`, `gate`, `mayCall(capability, command)`, `activate(context)`. |
 | `approvalsSlot` | `system:security:approvals`: the calls waiting on the user, by approval id (`ApprovalRequest`). |
 | `capabilityRefusalsSlot` | `system:security:refused`: extensions to `capabilities` refused because they are not a system fragment's static extension (`CapabilityRefusal`: `not-system-code` or `runtime-contribution`). |
 | `decide(policy, tool, action)` | The policy's verdict for one call. |
@@ -113,6 +113,8 @@ For a call from a principal (`CallRequest`: the command's entry, the caller, a c
 
 A refusal is a `SecurityRefusal`, and the bus rejects the call `forbidden` with it as `cause`.
 
+`mayCall(capability, command)` runs steps 1 to 4 and the policy's Block, never asking: whether a call would pass short of the user's answer. It decides what a principal is shown (the fragment index, MCP `tools/list`, system.commands' endpoints), never whether a call runs: that stays the gate's.
+
 ### The policy
 
 `Policy` is `{ actions?: { read?, write?, admin? }, tools?: { [<fragment-id>/<command-id>]: verdict } }`, each verdict `allow`, `ask` or `block`. A command's action kind is its `agent` exposure's; a command without one counts as `admin`. Of the verdicts that apply to a call (its tool's, its action kind's), the strictest wins; a call none applies to asks. The policy lives in memory until `system.profile` stores it.
@@ -143,6 +145,7 @@ An extension's data is `{ principals, permissions, description? }`: a standing g
 | Only system code issues | The root key lives in `createSystemSecurity`'s closure, held by the host; a token signed by any other key is refused; a contribution to `capabilities` that is not a system fragment's static extension (including a runtime contribution claiming a system contributor) is refused, published and grants nothing. | `issuing.test.ts` "only system code issues capabilities", "the capabilities point", "a runtime contribution to the capabilities point" |
 | Capabilities only narrow | Biscuit: facts in attenuation blocks are not trusted by the authorizer; checks are. | `issuing.test.ts` "lets a holder narrow its capability, never widen it" |
 | Exposures bound principals | Agents reach only `agent`-exposed commands, peers only `http`-exposed ones, whatever they are granted. | `gate.test.ts` "exposures" |
+| Lists show only what may be called | `mayCall` applies the gate's checks short of asking; a revoked, forged or narrowed-away capability, an unexposed or blocked command, or an inactive fragment shows nothing. | `may-call.test.ts` |
 | The user's policy decides | Block refuses; the strictest applying verdict wins; unmatched asks. | `policy.test.ts` "Block", "Ask" |
 | Ask never auto-allows | Ask suspends until `answer`; headless and unattended capabilities are refused at once; deactivation refuses the waiting calls. | `policy.test.ts` "Ask" |
 | Revocation | Revoked tokens and tokens narrowed from them are refused, also when revoked while waiting on an approval; revocation never evaluates the holder's Datalog. | `gate.test.ts` "revocation", "revoking an issued capability", "revoking a token whose holder's Datalog exceeds the evaluation limits"; `policy.test.ts` "an approved call" |
@@ -156,6 +159,7 @@ An extension's data is `{ principals, permissions, description? }`: a standing g
 - **The root key is ephemeral.** It is generated in memory, so capabilities do not survive a restart, and no other runtime (a server half, a peer) can verify them. Keeping it in the vault (`system.profile`) and sharing a public key come later.
 - **No expiry and no audit.** Tokens carry no time limit; refusals and answers are not logged. Revocations are kept in memory.
 - **Peers are not authenticated here.** A peer's identity is whatever system code issued its capability to; binding it to an HTTPeers identity (third-party blocks) is the peer server's work.
+- **Capabilities are bearer tokens at the HTTP and MCP endpoints** (statewalker-root#260): whoever holds one calls as its principal, and the host relays it, with the request, to the page holding this fragment. Nothing binds a token to a connection or a key yet, and the demos' hosts serve plain HTTP on the loopback address.
 - **Inputs in approval requests** are published as a frozen copy, for the approvals UI to show; they are not redacted, so a command whose input holds secrets would show them there. Agents never get secret values (ADR `2026-11-20`). An input holding a typed array cannot be frozen, so a call with one is refused when it asks.
 - **Policy storage and modes.** The policy lives in memory; the harness's modes, "approve for this session" and auto mode's classifier are not carried over.
 

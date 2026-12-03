@@ -19,6 +19,7 @@ import { WorkbenchView } from "@statewalker/system.workbench/client";
 import { createRoot } from "react-dom/client";
 import application from "../application.json" with { type: "json" };
 import { boot } from "./boot.js";
+import { answerRelayed, serveOverLaunchServer, serveOverServiceWorker } from "./endpoints.js";
 import { dropFragmentsServiceWorker, readLaunchConfig } from "./fragment-servers.js";
 import { createPlacement, type FragmentRoute, type Placement, ROUTES_KEY } from "./placement.js";
 import { bindLayoutToUrl } from "./url-layout.js";
@@ -158,6 +159,14 @@ const platform = await boot({
       }),
 });
 window.platform = platform;
+// The HTTP and MCP endpoints the host relays to this page (statewalker-root#260): the fragment
+// index, `http`-exposed commands and MCP, answered from the bus as the caller's capability allows.
+{
+  const answer = answerRelayed(platform.endpoints, base, launch.peerId);
+  if (launch.fragments === "browser") window.endpointsServed = serveOverServiceWorker(answer);
+  else if (launch.fragments === "server")
+    window.endpointsServed = serveOverLaunchServer(base, answer);
+}
 // A Move or a route change: system.tasks' runners follow the fragment to its new home.
 placement.observe(() => platform.tasks?.rehome());
 // The brand's tokens, light or dark, its name and its logo, set on the page and kept set.
