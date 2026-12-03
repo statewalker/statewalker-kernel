@@ -24,8 +24,21 @@ export async function bridgeUpgrade({ request, socket, head }, response) {
     noServer: true,
     handleProtocols: () => protocol ?? false,
   });
-  inner.accept();
+  // Accepted only once `ws` completes the handshake: a handshake it refuses (400) closes the
+  // DO's socket instead of leaving it accepted with no peer.
+  let upgraded = false;
+  socket.once("close", () => {
+    if (upgraded) return;
+    server.close();
+    try {
+      inner.close(1011, "the upgrade failed");
+    } catch {
+      // not open
+    }
+  });
   server.handleUpgrade(request, socket, head, (outer) => {
+    upgraded = true;
+    inner.accept();
     inner.addEventListener("message", (event) => {
       if (outer.readyState === outer.OPEN) outer.send(event.data);
     });

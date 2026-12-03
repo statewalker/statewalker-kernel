@@ -124,12 +124,16 @@ export async function serveStatic(root, port = 0, options = {}) {
   server.on("upgrade", (request, socket, head) => {
     socket.on("error", () => socket.destroy());
     if (!options.upgrade) return socket.destroy();
-    Promise.resolve(options.upgrade(toRequest(request), { request, socket, head })).then(
-      (taken) => {
-        if (!taken) socket.destroy();
-      },
-      () => socket.destroy(),
-    );
+    // Inside the promise: a request toRequest cannot read (a malformed Host) closes this socket,
+    // not the server.
+    Promise.resolve()
+      .then(() => options.upgrade(toRequest(request), { request, socket, head }))
+      .then(
+        (taken) => {
+          if (!taken) socket.destroy();
+        },
+        () => socket.destroy(),
+      );
   });
   // A port in use (EADDRINUSE) rejects, instead of leaving the caller waiting.
   await new Promise((done, fail) => {
