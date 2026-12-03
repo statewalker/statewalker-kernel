@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useId } from "react";
+import type { RenderProps } from "../src/index.js";
 import { A2uiNode, type Registry } from "./renderer.js";
 
 const kids = (children: unknown): ReactNode =>
@@ -7,6 +8,51 @@ const kids = (children: unknown): ReactNode =>
         <A2uiNode key={(c as { instanceId?: string })?.instanceId ?? i} node={c} />
       ))
     : null;
+
+const text = (value: unknown): string =>
+  typeof value === "string" ? value : value === undefined || value === null ? "" : String(value);
+
+/** TextField: a labelled input whose text is written back to the path `value` is bound to. */
+function TextField({ props, write }: RenderProps<Record<string, unknown>, never>) {
+  const id = useId();
+  const variant = props.variant;
+  const common = {
+    id,
+    className: "a2ui-input rounded-md border px-2 py-1",
+    value: text(props.value),
+    placeholder: text(props.placeholder),
+  };
+  return (
+    <div className="a2ui-field flex flex-col gap-1">
+      <label htmlFor={id} className="text-sm">
+        {text(props.label)}
+      </label>
+      {variant === "longText" ? (
+        <textarea {...common} onChange={(e) => write?.("value", e.target.value)} />
+      ) : (
+        <input
+          {...common}
+          type={variant === "obscured" ? "password" : variant === "number" ? "number" : "text"}
+          onChange={(e) => write?.("value", e.target.value)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** CheckBox: a labelled checkbox whose state is written back to the path `value` is bound to. */
+function CheckBox({ props, write }: RenderProps<Record<string, unknown>, never>) {
+  return (
+    <label className="a2ui-checkbox flex items-center gap-2 text-sm">
+      <input
+        type="checkbox"
+        checked={props.value === true}
+        onChange={(e) => write?.("value", e.target.checked)}
+      />
+      {text(props.label)}
+    </label>
+  );
+}
 
 /**
  * The basic A2UI components the platform renders (`BASIC_COMPONENTS`), as plain React with
@@ -36,4 +82,6 @@ export const basicRenderers: Registry = {
       <A2uiNode node={props.child} />
     </button>
   ),
+  TextField,
+  CheckBox,
 };

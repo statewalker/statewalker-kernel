@@ -20,6 +20,14 @@ import {
 } from "@statewalker/system.security";
 import { type Requests, showApprovals } from "./approvals.js";
 import {
+  type AgentQuestion,
+  type AskContext,
+  type AskUserInput,
+  type AskUserResult,
+  createQuestions,
+  type QuestionSurfaces,
+} from "./ask-user.js";
+import {
   type AgentModel,
   createFakeModel,
   type ModelMessage,
@@ -68,6 +76,14 @@ export type AgentEvent =
       readonly kind: string;
       readonly message: string;
     }
+  | {
+      /** The call (ask-user) waits on the user's answer to a question (`question`, its id). */
+      readonly type: "question";
+      readonly callId: string;
+      readonly tool: string;
+      readonly question: string;
+      readonly title: string;
+    }
   | { readonly type: "mode"; readonly mode: AgentMode }
   | { readonly type: "error"; readonly message: string };
 
@@ -105,6 +121,20 @@ export interface Agents {
   session(id: string): AgentSession | undefined;
   /** Follow the sessions: called at once, then whenever one starts or closes. */
   observe(listener: (sessions: readonly AgentSession[]) => void): () => void;
+  /** The questions (ask-user) waiting for the user, oldest first. */
+  questions(): readonly AgentQuestion[];
+  /**
+   * Follow the questions, as a view showing them does: called at once, then whenever one is asked
+   * or settled. While no view follows them, nobody can answer: ask-user answers "unavailable".
+   */
+  observeQuestions(listener: (questions: readonly AgentQuestion[]) => void): () => void;
+  /** The user dismisses a question: the agent is told so, and its surface goes. */
+  dismissQuestion(id: string): void;
+}
+
+/** The fragment's client module: the handlers of its commands (`./index.js` in its aspect). */
+export interface AgentsModule {
+  readonly askUser: (input: AskUserInput, context?: AskContext) => Promise<AskUserResult>;
 }
 
 export interface SystemAgentsOptions {
@@ -120,6 +150,11 @@ export interface SystemAgentsOptions {
   readonly notifications?: Requests;
   /** The locale of the tools' descriptions. */
   readonly locale?: string;
+  /**
+   * system.a2ui's model, where ask-user places its surfaces (as the asking agent's). Without it,
+   * ask-user answers "unavailable".
+   */
+  readonly surfaces?: QuestionSurfaces;
 }
 
 /** How many model steps a turn may take before the session stops it. */
@@ -129,13 +164,28 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** A session as system.agents holds it. */
+type HeldSession = AgentSession & {
+  dispose(): void;
+  /** Whether it holds this capability now. */
+  holds(capability: string): boolean;
+  /** Its call waits on the user's answer to this question. */
+  asked(question: AgentQuestion): void;
+};
+
 export function createSystemAgents(options: SystemAgentsOptions): {
   readonly agents: Agents;
+  /** The fragment's client module: a host resolves system.agents' references (`./index.js`) to it. */
+  readonly module: AgentsModule;
   activate(context: ActivationContext): () => void;
 } {
   const { commands, security, slots } = options;
   const defaultModel = options.model ?? createFakeModel();
-  const sessions = new Map<string, AgentSession & { dispose(): void }>();
+  const sessions = new Map<string, HeldSession>();
+  const questions = createQuestions({
+    ...(options.surfaces ? { surfaces: options.surfaces } : {}),
+    sessionOf: (capability) => [...sessions.values()].find((s) => s.holds(capability)),
+  });
   const listeners = new Set<(sessions: readonly AgentSession[]) => void>();
   let active = false;
   const notify = () => {
@@ -166,10 +216,7 @@ export function createSystemAgents(options: SystemAgentsOptions): {
     return out;
   };
 
-  function createSession(
-    model: AgentModel,
-    initialMode: AgentMode,
-  ): AgentSession & { dispose(): void } {
+  function createSession(model: AgentModel, initialMode: AgentMode): HeldSession {
     const id = crypto.randomUUID();
     const principal = { kind: "agent", id } as const;
     const events: AgentEvent[] = [];
@@ -275,7 +322,7 @@ export function createSystemAgents(options: SystemAgentsOptions): {
         emit({ type: "error", message: `the turn stopped after ${MAX_STEPS} model steps` });
     }
 
-    const session: AgentSession & { dispose(): void } = {
+    const session: HeldSession = {
       id,
       model: model.id,
       mode: () => mode,
@@ -319,6 +366,17 @@ export function createSystemAgents(options: SystemAgentsOptions): {
         sessions.delete(id);
         notify();
       },
+      holds: (held) => !closed && capability === held,
+      asked(question) {
+        if (!current) return;
+        emit({
+          type: "question",
+          callId: current.callId,
+          tool: current.tool,
+          question: question.id,
+          title: question.title,
+        });
+      },
       dispose() {
         if (closed) return;
         closed = true;
@@ -349,10 +407,14 @@ export function createSystemAgents(options: SystemAgentsOptions): {
       listener([...sessions.values()]);
       return () => listeners.delete(listener);
     },
+    questions: () => questions.questions(),
+    observeQuestions: (listener) => questions.observe(listener),
+    dismissQuestion: (id) => questions.dismiss(id),
   };
 
   return {
     agents,
+    module: { askUser: (input, context) => questions.askUser(input, context) },
     activate(_context) {
       active = true;
       const stopApprovals =
@@ -369,6 +431,7 @@ export function createSystemAgents(options: SystemAgentsOptions): {
         stopApprovals();
         for (const session of sessions.values()) session.dispose();
         sessions.clear();
+        questions.withdrawAll("system.agents was deactivated");
         notify();
       };
     },

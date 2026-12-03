@@ -1,0 +1,10 @@
+// The server half of tally: one fragment DO, `FRAGMENT`, at `idFromName("org.statewalker.tally")`,
+// reached at `/fragments/org.statewalker.tally/`.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "org-statewalker-tally",
+  "main": "server/index.js",
+  "compatibility_date": "2025-06-01",
+  "durable_objects": { "bindings": [{ "name": "FRAGMENT", "class_name": "TallyFragment" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TallyFragment"] }]
+}

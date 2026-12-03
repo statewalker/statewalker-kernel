@@ -16,6 +16,7 @@ import { WorkbenchView } from "@statewalker/system.workbench/client";
 import { createRoot } from "react-dom/client";
 import { dropFragmentsServiceWorker, readLaunchConfig } from "../../notes/src/fragment-servers.js";
 import { boot, MODEL_PROXY_ID } from "./boot.js";
+import { QuestionsView } from "./questions.js";
 
 const base = new URL(".", document.baseURI);
 const launch = await readLaunchConfig(base);
@@ -98,5 +99,6 @@ createRoot(app).render(
     <div className="app-workbench">
       <WorkbenchView workbench={platform.workbench} />
     </div>
+    <QuestionsView agents={platform.agents} />
   </div>,
 );

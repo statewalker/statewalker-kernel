@@ -1,5 +1,5 @@
 {
-  "$comment": "The application definition of apps/assistant (spec statewalker/statewalker-root#215, user story 64): its brand, its baseline fragments (the chat view, the todos an agent works on, and the model proxy that calls the provider with the vault's key) and its default layout. The layout opens the todos view and the chat view as tabs of the centre, the chat in front.",
+  "$comment": "The application definition of apps/assistant (spec statewalker/statewalker-root#215, user story 64): its brand, its baseline fragments (the chat view, the todos an agent works on, the tally, a server half's own surface, and the model proxy that calls the provider with the vault's key) and its default layout. The layout opens the todos view and the chat view as tabs of the centre, the chat in front.",
   "id": "org.statewalker.apps.assistant",
   "brand": {
     "id": "assistant",
@@ -18,7 +18,12 @@
       }
     }
   },
-  "baseline": ["org.statewalker.chat", "org.statewalker.todos", "org.statewalker.model-proxy"],
+  "baseline": [
+    "org.statewalker.chat",
+    "org.statewalker.todos",
+    "org.statewalker.tally",
+    "org.statewalker.model-proxy"
+  ],
   "layout": {
     "open": ["org.statewalker.todos/todos", "org.statewalker.chat/chat"]
   }
