@@ -122,6 +122,8 @@ export const clientAspect = {
         operation: {
           operationId: ASK_USER_COMMAND,
           summary: "Ask the user",
+          // An agents' tool: the workbench's chrome (palette, menus, keys) never offers it.
+          "x-chrome": false,
           description:
             "Ask the user a question, as a form generated from `question` and `fields`, or as an A2UI surface of your own (`surface`). The result is the answer: `answered` with the form's `values` (and the action), `dismissed`, `unavailable` when nobody can answer, or `refused` with the reasons the surface was not shown.",
           requestBody: { content: { "application/json": { schema: askUserInputSchema } } },

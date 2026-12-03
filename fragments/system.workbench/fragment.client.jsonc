@@ -460,6 +460,7 @@
         "operation": {
           "operationId": "get-context",
           "summary": "Describe the open views to an agent",
+          "x-chrome": false,
           "description": "The open views whose fragments describe them to agents (agent-context), with their zone, whether active, their description and the state they report. Nothing else of the workbench.",
           "responses": {
             "200": {

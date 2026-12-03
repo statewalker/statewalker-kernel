@@ -334,10 +334,12 @@ export function createSystemWorkbench(options: SystemWorkbenchOptions = {}): Sys
   const locale = () => (l10n ? l10n.locale() : options.locale);
   /** A live command the chrome can run: on the bus, needing no input. */
   const runnable = (id: string): CommandEntry | undefined => {
-    // get-context answers agents: run from the chrome, its result would show nowhere.
-    if (id === GET_CONTEXT_COMMAND) return undefined;
     const entry = commands?.get(id);
-    return entry && !needsInput(entry) ? entry : undefined;
+    // A command whose operation says `x-chrome: false` answers agents (get-context, ask-user): run
+    // from the chrome, its result would show nowhere.
+    if (!entry || (entry.operation as { "x-chrome"?: unknown })["x-chrome"] === false)
+      return undefined;
+    return needsInput(entry) ? undefined : entry;
   };
   let views: readonly ViewEntry[] = [];
   /** The `views` point's live extensions, to title the views again when the language changes. */
