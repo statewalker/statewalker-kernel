@@ -1,0 +1,94 @@
+// The client aspect of system.agents: its points, and the dialog and notification approvals are raised with.
+// Kept equal to src/archive.ts by tests/fragment.test.ts.
+{
+  "$schema": "./node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
+  "extensionPoints": {
+    "agent-plugins": {
+      "description": "Agent plugins carried by fragments (skills, tools, agents).",
+      "schema": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "tools": {
+      "description": "Agent plugins' own tools, beside the agent-exposed commands.",
+      "schema": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "agent-context": {
+      "description": "What views tell an agent about themselves, when it asks.",
+      "schema": {
+        "type": "object",
+        "required": ["view"],
+        "properties": {
+          "view": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "extensions": [
+    {
+      "point": "dialogs",
+      "data": {
+        "id": "approval",
+        "title": "Allow {tool}?",
+        "message": "{principal} asks to run {tool} with {input}.",
+        "actions": [
+          {
+            "id": "allow",
+            "label": "Allow",
+            "primary": true
+          },
+          {
+            "id": "deny",
+            "label": "Deny"
+          }
+        ]
+      }
+    },
+    {
+      "point": "notifications",
+      "data": {
+        "id": "approval-requested",
+        "title": "An agent waits for your approval",
+        "message": "{principal} asks to run {tool}.",
+        "severity": "warning",
+        "actions": [
+          {
+            "id": "allow",
+            "label": "Allow",
+            "primary": true
+          },
+          {
+            "id": "deny",
+            "label": "Deny"
+          }
+        ]
+      }
+    }
+  ]
+}

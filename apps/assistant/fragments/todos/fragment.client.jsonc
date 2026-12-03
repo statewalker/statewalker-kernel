@@ -1,0 +1,85 @@
+// The client aspect of todos: its view and three commands. `list-todos` and `add-todo` carry an
+// `agent` exposure (read, write), so system.agents offers them as tools; `clear-todos` has none,
+// so no agent gets it, whatever the policy. Its code is client/index.js, built from
+// client/index.tsx; its CSS is client/index.css.
+{
+  "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
+  "extensions": [
+    {
+      "point": "views",
+      "data": { "id": "todos", "title": "Todos" },
+      "reference": { "module": "./index.js", "export": "TodosView" }
+    },
+    {
+      "point": "commands",
+      "data": {
+        "operation": {
+          "operationId": "list-todos",
+          "summary": "List the todos",
+          "responses": {
+            "200": {
+              "description": "The todos, oldest first",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": ["items"],
+                    "properties": { "items": { "type": "array", "items": { "type": "string" } } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "exposures": { "agent": { "action": "read" } }
+      },
+      "reference": { "module": "./index.js", "export": "listTodos" }
+    },
+    {
+      "point": "commands",
+      "data": {
+        "operation": {
+          "operationId": "add-todo",
+          "summary": "Add a todo",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["text"],
+                  "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 200 } }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "How many todos there are now",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": ["count"],
+                    "properties": { "count": { "type": "integer" } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "exposures": { "agent": { "action": "write" } }
+      },
+      "reference": { "module": "./index.js", "export": "addTodo" }
+    },
+    {
+      "point": "commands",
+      "data": {
+        "operation": {
+          "operationId": "clear-todos",
+          "summary": "Remove every todo"
+        }
+      },
+      "reference": { "module": "./index.js", "export": "clearTodos" }
+    }
+  ]
+}

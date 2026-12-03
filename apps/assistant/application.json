@@ -1,0 +1,25 @@
+{
+  "$comment": "The application definition of apps/assistant (spec statewalker/statewalker-root#215, user story 64): its brand, its baseline fragments (the chat view and the todos an agent works on) and its default layout. The layout opens the todos view and the chat view as tabs of the centre, the chat in front.",
+  "id": "org.statewalker.apps.assistant",
+  "brand": {
+    "id": "assistant",
+    "name": "Assistant",
+    "logo": "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%3E%3Crect%20x='2'%20y='4'%20width='20'%20height='14'%20rx='4'%20fill='%234f46e5'/%3E%3Cpath%20d='M8%2022l3-4h2'%20fill='%234f46e5'/%3E%3Ccircle%20cx='8'%20cy='11'%20r='1.5'%20fill='%23eef2ff'/%3E%3Ccircle%20cx='12'%20cy='11'%20r='1.5'%20fill='%23eef2ff'/%3E%3Ccircle%20cx='16'%20cy='11'%20r='1.5'%20fill='%23eef2ff'/%3E%3C/svg%3E",
+    "tokens": {
+      "light": {
+        "primary": "oklch(0.511 0.262 276.966)",
+        "primary-foreground": "oklch(0.962 0.018 272.314)",
+        "ring": "oklch(0.585 0.233 277.117)"
+      },
+      "dark": {
+        "primary": "oklch(0.673 0.182 276.935)",
+        "primary-foreground": "oklch(0.257 0.09 281.288)",
+        "ring": "oklch(0.511 0.262 276.966)"
+      }
+    }
+  },
+  "baseline": ["org.statewalker.chat", "org.statewalker.todos"],
+  "layout": {
+    "open": ["org.statewalker.todos/todos", "org.statewalker.chat/chat"]
+  }
+}

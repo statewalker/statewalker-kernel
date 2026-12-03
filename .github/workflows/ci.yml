@@ -22,7 +22,7 @@ jobs:
       # (a minor on 0.x). statewalker-platform is layer L4; the check reads only this project's own packages,
       # so it does not wait for the layers below (statewalker/statewalker-root#69).
       api-diff: true
-      # apps/notes' seam-2 tests drive Chromium through playwright (pinned in the catalog, which
+      # apps/notes' and apps/assistant's seam-2 tests drive Chromium through playwright (pinned in the catalog, which
       # fixes the browser revision); the runner has no browsers, so install that one first.
       setup: pnpm --filter @statewalker/notes.app exec playwright install --with-deps chromium
 

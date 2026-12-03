@@ -211,6 +211,53 @@ export interface ClientPoints {
   ): () => void;
 }
 
+/** A tool an agent session offers its model: an agent-exposed command (system.agents). */
+export interface ClientAgentTool {
+  /** The command's identity, `<fragment-id>/<command-id>`. */
+  readonly id: string;
+  /** Its provider-safe name. */
+  readonly name: string;
+  readonly description: string;
+  /** `read`, `write` or `admin`. */
+  readonly action: string;
+}
+
+/**
+ * An event of an agent session: `user` and `assistant` (`text`), `tool-call` (`callId`, `tool`,
+ * `input`), `approval` (the call waits on the user), `tool-result` (`output`), `tool-error`
+ * (`kind`, `message`), `mode`, `error` (system.agents' `AgentEvent`).
+ */
+export interface ClientAgentEvent {
+  readonly type: string;
+  readonly [field: string]: unknown;
+}
+
+/** An agent session (system.agents): its tools, its events, its mode, and the user's messages. */
+export interface ClientAgentSession {
+  readonly id: string;
+  /** The model it runs on (`fake` by default). */
+  readonly model: string;
+  mode(): string;
+  setMode(mode: string): void;
+  tools(): readonly ClientAgentTool[];
+  events(): readonly ClientAgentEvent[];
+  /** Follow the events: called at once, then after each new one, and when a turn ends. */
+  observe(listener: (events: readonly ClientAgentEvent[]) => void): () => void;
+  busy(): boolean;
+  /** Send the user's message; resolves once the turn ends. */
+  send(text: string): Promise<void>;
+  close(): void;
+}
+
+/** system.agents' sessions, as a chat view reaches them. */
+export interface ClientAgents {
+  readonly modes: readonly string[];
+  start(): ClientAgentSession;
+  sessions(): readonly ClientAgentSession[];
+  /** Follow the sessions: called at once, then whenever one starts or closes. */
+  observe(listener: (sessions: readonly ClientAgentSession[]) => void): () => void;
+}
+
 /** What the host installs. */
 export interface ClientApi {
   readonly commands: ClientCommands;
@@ -228,6 +275,8 @@ export interface ClientApi {
   readonly servers?: ClientServersHost;
   /** The app fragments' own extension points; a host without them refuses (`not-installed`). */
   readonly points?: ClientPoints;
+  /** system.agents' sessions; a host without it (or with it disabled) refuses (`not-installed`). */
+  readonly agents?: ClientAgents;
 }
 
 /** Why the client API refused: no host installed it, or a second host tried to. */
@@ -442,4 +491,23 @@ export const points: ClientPoints = {
     if (!found) throw new ClientApiError("not-installed");
     return found.observe(owner, name, listener);
   },
+};
+
+function currentAgents(): ClientAgents {
+  const found = current().agents;
+  if (!found) throw new ClientApiError("not-installed");
+  return found;
+}
+
+/**
+ * system.agents' sessions: `agents.start()` starts one, `sessions()` lists them. Every member
+ * throws a `ClientApiError` before the install, or on a host without system.agents.
+ */
+export const agents: ClientAgents = {
+  get modes() {
+    return currentAgents().modes;
+  },
+  start: () => currentAgents().start(),
+  sessions: () => currentAgents().sessions(),
+  observe: (listener) => currentAgents().observe(listener),
 };
