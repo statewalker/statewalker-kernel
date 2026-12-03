@@ -1,8 +1,38 @@
-// The client aspect of system.profile: the vault view and its activity bar entry on
-// system.workbench's points (the `secrets` point comes with statewalker-root#265). Kept equal to
-// src/archive.ts by tests/profile.test.ts.
+// The client aspect of system.profile: the `secrets` point (each fragment's declared secrets,
+// given to its server half as env bindings, statewalker-root#265), and the vault view and its
+// activity bar entry on system.workbench's points. Kept equal to src/archive.ts by
+// tests/profile.test.ts.
 {
   "$schema": "./node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
+  "extensionPoints": {
+    "secrets": {
+      "description": "A secret the fragment uses: entered by the user, kept in the vault, given to its server half as an env binding.",
+      "schema": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The env binding the server half reads it from (`API_KEY`).",
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+          },
+          "title": {
+            "description": "Its label in the settings view; the name by default.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "description": {
+            "description": "A line under the label: what it is for, where to get it.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        }
+      }
+    }
+  },
   "extensions": [
     {
       "point": "views",

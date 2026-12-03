@@ -2,6 +2,7 @@
 // the same documents as written on disk (a test keeps them equal), so the folder is the fragment
 // and the host gets its archive without reading files.
 import type { FragmentFiles } from "@statewalker/kernel.core";
+import { secretSchema } from "./secrets.js";
 
 /** The fragment's id (a core fragment: the reserved `system.` prefix). */
 export const SYSTEM_PROFILE_ID = "system.profile";
@@ -23,11 +24,18 @@ export const fragmentManifest = {
 export const VAULT_VIEW = `${SYSTEM_PROFILE_ID}/vault`;
 
 /**
- * The vault view, with its activity bar entry, on system.workbench's points. The `secrets` point
- * (each fragment's declared secrets) comes with statewalker-root#265.
+ * The `secrets` point (each fragment's declared secrets, statewalker-root#265), and the vault view
+ * with its activity bar entry on system.workbench's points.
  */
 export const clientAspect = {
   $schema: `${KERNEL_SCHEMAS}/fragment-aspect.v1.schema.json`,
+  extensionPoints: {
+    secrets: {
+      description:
+        "A secret the fragment uses: entered by the user, kept in the vault, given to its server half as an env binding.",
+      schema: secretSchema,
+    },
+  },
   extensions: [
     {
       point: "views",

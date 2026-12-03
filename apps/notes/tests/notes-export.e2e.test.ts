@@ -149,7 +149,9 @@ describe("notes-export, installed live", () => {
       );
       await expect(dialog.getByTestId("consent-bindings").innerText()).resolves.toBe("none");
       await expect(dialog.getByTestId("consent-agent-plugins").innerText()).resolves.toBe("none");
-      await expect(dialog.getByTestId("consent-secrets").innerText()).resolves.toBe("none");
+      await expect(dialog.getByTestId("consent-secrets").innerText()).resolves.toBe(
+        "Export signing key",
+      );
       await dialog.getByRole("button", { name: "Decline" }).click();
       await dialog.waitFor({ state: "detached" });
       await expect(

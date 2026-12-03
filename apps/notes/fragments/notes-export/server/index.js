@@ -2,9 +2,13 @@
 // keeps every export of the notes in SQLite.
 //
 //   GET  /exports                  → 200 { exports: [{ id, count, text, at }] }, oldest first
-//   POST /exports { notes, call? } → 201 { id, count, text, at }  (notes: [{ text }]); with `call`
-//                                    (a task's callId) an export already made for it is answered
-//                                    again (200), not made twice: a task runs at least once
+//   POST /exports { notes, call? } → 201 { id, count, text, at, signature? }  (notes: [{ text }]);
+//                                    with `call` (a task's callId) an export already made for it is
+//                                    answered again (200), not made twice: a task runs at least once
+//
+// `signature`: with the user's signing key (the secret EXPORT_SIGNING_KEY, entered in the settings
+// and given to this server half as an env binding, statewalker/statewalker-root#265), the export's
+// text signed with HMAC-SHA-256, in hex. The key itself never leaves the server half.
 //
 // The fragment hosts route `/fragments/org.statewalker.notes-export/<path>` to the object at
 // `idFromName("org.statewalker.notes-export")`; the Worker's own fetch does the same under
@@ -16,6 +20,29 @@ const PREFIX = `/fragments/${ID}`;
 /** The most notes one export takes, and the longest text it keeps. */
 const MAX_NOTES = 1_000;
 const MAX_TEXT = 1_000_000;
+/** The signature of `text` with `key`: HMAC-SHA-256, in hex. */
+async function sign(key, text) {
+  const encoder = new TextEncoder();
+  const hmac = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(key),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", hmac, encoder.encode(text)));
+  return [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** The export as answered: signed when the server half has the user's signing key. */
+async function answer(env, row, status) {
+  const key = env.EXPORT_SIGNING_KEY;
+  return json(
+    typeof key === "string" && key ? { ...row, signature: await sign(key, row.text) } : row,
+    status,
+  );
+}
+
 /** A call id: what the queue gives a task (an id), at most 128 characters. */
 const CALL = /^[A-Za-z0-9._:-]{1,128}$/;
 
@@ -65,7 +92,7 @@ export class ExportsFragment extends DurableObject {
       const [made] = this.ctx.storage.sql
         .exec("SELECT id, count, text, at FROM exports WHERE call = ?", call)
         .toArray();
-      if (made) return json(made);
+      if (made) return answer(this.env, made);
     }
     if (
       !Array.isArray(notes) ||
@@ -86,7 +113,7 @@ export class ExportsFragment extends DurableObject {
         call ?? null,
       )
       .toArray();
-    return json({ id: row.id, count: notes.length, text, at }, 201);
+    return answer(this.env, { id: row.id, count: notes.length, text, at }, 201);
   }
 }
 

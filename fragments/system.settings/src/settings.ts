@@ -85,8 +85,41 @@ export interface FragmentSettings {
   observe(listener: (values: SettingsValues) => void): () => void;
 }
 
+/**
+ * What the settings view needs of the fragments' secrets (system.profile's `FragmentSecrets` fits,
+ * statewalker-root#265): each resolved fragment's declared secrets and whether each is set, never
+ * a value, and a fragment's scope to set or clear one.
+ */
+export interface SettingsSecrets {
+  state(): SettingsSecretsState;
+  /** Called at once, then after every change. Returns a disposer. */
+  observe(listener: (state: SettingsSecretsState) => void): () => void;
+  of(fragment: string): {
+    put(name: string, value: string): Promise<void>;
+    delete(name: string): Promise<void>;
+  };
+}
+
+/** The fragments' secrets as the settings view shows them. */
+export interface SettingsSecretsState {
+  /** The vault's status: the secrets can be entered only while it is `unlocked`. */
+  readonly status: "absent" | "locked" | "unlocked" | "corrupt";
+  readonly fragments: readonly {
+    readonly fragment: string;
+    readonly secrets: readonly {
+      readonly name: string;
+      readonly title: string;
+      readonly description?: string;
+      /** Whether a value is stored; absent while the vault is not unlocked. */
+      readonly set?: boolean;
+    }[];
+  }[];
+}
+
 /** The settings model: every enabled fragment's page, and the values in the user's profile. */
 export interface Settings {
+  /** The fragments' secrets, when the host wires them (`createSystemSettings({ secrets })`). */
+  readonly secrets?: SettingsSecrets;
   /** The pages of the fragments resolved now, by order, then title. */
   pages(): readonly SettingsPage[];
   page(fragment: string): SettingsPage | undefined;
@@ -140,6 +173,11 @@ export interface SystemSettingsOptions {
    * texts as the default language's. Without it, the inline texts.
    */
   readonly l10n?: SettingsL10n;
+  /**
+   * The fragments' secrets (system.profile's `secrets`): the settings view shows each fragment's
+   * declared secrets, entered there into the vault. Without it, the view shows none.
+   */
+  readonly secrets?: SettingsSecrets;
 }
 
 /** The system.settings fragment's headless code. */
@@ -399,6 +437,7 @@ export function createSystemSettings(options: SystemSettingsOptions = {}): Syste
   }
 
   const settings: Settings = {
+    ...(options.secrets ? { secrets: options.secrets } : {}),
     pages,
     page: (fragment) => {
       const found = compiled.get(fragment);
