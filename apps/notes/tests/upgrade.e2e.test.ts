@@ -164,6 +164,11 @@ for (const mode of runtimes(["browser", "node"])) {
       try {
         await exportNotes(page);
         expect((await served(page)).version).toBe("0.1.0");
+        // The server half's code too comes from the version's archive (the browser's shard pool).
+        const bundles: string[] = [];
+        page.on("request", (r) => {
+          if (r.url().endsWith("/server/bundle.js")) bundles.push(new URL(r.url()).pathname);
+        });
 
         await openUpgrade(page, "0.2.0");
         const dialog = upgradeDialog(page);
@@ -176,6 +181,8 @@ for (const mode of runtimes(["browser", "node"])) {
         await dialog.waitFor({ state: "detached" });
         await waitActive(page, "0.2.0");
 
+        if (mode === "browser")
+          expect(bundles).toContain(`/archives/${EXPORT}@0.2.0/server/bundle.js`);
         // The new version works with its data: the export made before, and a new one stamped 0.2.0.
         await exportNotes(page);
         const upgraded = await served(page);
@@ -234,6 +241,21 @@ for (const mode of runtimes(["browser", "node"])) {
         ).rejects.toThrow(/cannot be rolled back: the migrations v2 have run/);
         expect((await served(page)).version).toBe("0.3.0");
         expect(await recordedMigrations(page)).toEqual({ applied: ["v1", "v2"] });
+        if (mode === "node") {
+          // A stale page (another device's profile) asking the host for 0.1.0 is refused: its data
+          // has had v2, which 0.1.0 lacks. The host keeps running 0.3.0.
+          const refused = await page.evaluate(async (id) => {
+            const r = await fetch(`_launch/fragments/${id}/version`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ version: "0.1.0" }),
+            });
+            return { status: r.status, text: await r.text() };
+          }, EXPORT);
+          expect(refused.status).toBe(409);
+          expect(refused.text).toMatch(/v2/);
+          expect((await served(page)).version).toBe("0.3.0");
+        }
 
         // Once per tag on this host: a reload starts the server half again on the migrated data
         // (the browser's shards, the node host's project), which runs no tag again.

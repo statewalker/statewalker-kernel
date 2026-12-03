@@ -158,6 +158,12 @@ export async function startFragmentServers(
   base: URL,
   launch: LaunchConfig,
   secrets?: ServerSecrets,
+  /**
+   * The folder of a fragment's archive at a version (statewalker-root#262: an upgrade's archive is
+   * `archives/<id>@<version>/`); `archives/<id>/` by default.
+   */
+  rootOf: (id: string, version: string) => Promise<URL> = async (id) =>
+    new URL(`archives/${id}/`, base),
 ): Promise<FragmentServers> {
   // The ServiceWorker's scope is the app's folder: its pages, and `fragments/…` below it.
   const registration = await navigator.serviceWorker.register(new URL("fragments-sw.js", base), {
@@ -186,9 +192,10 @@ export async function startFragmentServers(
   const archiveOf = (fragment: InstalledFragment) => {
     let archive = archives.get(fragment.archive);
     if (!archive) {
-      const root = new URL(`archives/${fragment.id}/`, base);
       const dir = fragment.manifest.aspects.server?.dir ?? "server";
       archive = (async () => {
+        // The version's own code: an upgrade swaps the bundle with the config.
+        const root = await rootOf(fragment.id, fragment.manifest.version);
         const bundle = await fetch(new URL(`${dir}/bundle.js`, root));
         if (!bundle.ok) throw new Error(`${fragment.id}: no server bundle (${bundle.status})`);
         const wrangler = fragment.files["wrangler.jsonc"];

@@ -123,6 +123,7 @@ import {
 import application from "../application.json" with { type: "json" };
 import platform from "../platform.json" with { type: "json" };
 import { type AppPoints, createAppPoints } from "./app-points.js";
+import { reinstallFromProfile } from "./archive-choice.js";
 
 /** What the shell runs: also `window.platform`, for tests and the console. */
 export interface Platform {
@@ -437,8 +438,9 @@ async function installFragments(
       const record = records.get(id);
       const version = (parseJsonc(served["fragment.jsonc"] ?? "").value as { version?: unknown })
         ?.version;
-      if (!record || record.version === version) return served;
-      return (await archives.get(record.archive)) ?? served;
+      if (!reinstallFromProfile(record, version, (await roots.index()).upgrades?.[id] ?? []))
+        return served;
+      return (await archives.get((record as FragmentRecord).archive)) ?? served;
     }),
   );
   const toInstall: FragmentFiles[] = [];

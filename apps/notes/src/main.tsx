@@ -23,7 +23,7 @@ import { createStorageProfile } from "@statewalker/system.profile";
 import { WorkbenchView } from "@statewalker/system.workbench/client";
 import { createRoot } from "react-dom/client";
 import application from "../application.json" with { type: "json" };
-import { boot } from "./boot.js";
+import { archiveRoots, boot } from "./boot.js";
 import { answerRelayed, serveOverLaunchServer, serveOverServiceWorker } from "./endpoints.js";
 import { dropFragmentsServiceWorker, readLaunchConfig } from "./fragment-servers.js";
 import { createPlacement, type FragmentRoute, type Placement, ROUTES_KEY } from "./placement.js";
@@ -70,11 +70,13 @@ function ready(): Promise<void> {
     .then(async (known) => {
       const { startFragmentServers } = await import("./fragment-servers.js");
       // Each server half with its own secrets as env bindings (statewalker-root#265).
+      const roots = archiveRoots(base);
       window.fragmentServers = await startFragmentServers(
         known.kernel,
         base,
         launch,
         known.secrets,
+        (id, version) => roots.rootOf(id, version),
       );
     })
     .catch((error: unknown) => {

@@ -341,6 +341,16 @@ function versionDirs({ dir, version }) {
   return dirs;
 }
 
+/** The migration tags of the server half in `dir` (its wrangler.jsonc's `migrations`). */
+function migrationTags(dir) {
+  if (!dir || !existsSync(join(dir, "wrangler.jsonc"))) return [];
+  const migrations = parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).value
+    ?.migrations;
+  return Array.isArray(migrations)
+    ? migrations.map((m) => m?.tag).filter((t) => typeof t === "string")
+    : [];
+}
+
 /** The version each server half runs, as the host last swapped it (`<data>/versions.json`). */
 function readVersions(data) {
   if (data === undefined || !existsSync(join(data, "versions.json"))) return {};
@@ -860,6 +870,19 @@ export async function launch(mode, options = {}) {
         // another host) is left alone: the host that runs it swaps it.
         if (host.state(id) === undefined) return { version, unsupported: [] };
         if (current === version) return { version, unsupported: unsupported.get(id) ?? [] };
+        // The running version's migrations have run on the data (CellB applies them as it loads
+        // it): a version lacking one of them would run over data migrated past it, which is a
+        // rollback after migrations. Refused, whoever asks (a stale page, another device's profile).
+        const lacking = migrationTags(dirs.get(id)).filter(
+          (tag) => !migrationTags(dir).includes(tag),
+        );
+        if (lacking.length)
+          throw Object.assign(
+            new Error(
+              `its data has had the migrations ${lacking.join(", ")}, which ${version} lacks: this host keeps running ${current}`,
+            ),
+            { status: 409 },
+          );
         const disabled = host.state(id) === "disabled";
         await host.remove(id);
         dirs.set(id, dir);
