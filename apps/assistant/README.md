@@ -4,14 +4,25 @@
 
 The assistant demo of the platform (spec statewalker/statewalker-root#215, user story 64), private. It starts as the agents tracer (statewalker/statewalker-root#269): agent sessions on a fake model, whose tools are only the commands fragments expose to agents, called under the user's Allow/Ask/Block policy, with approvals reaching the user from any view. It runs, with no account and no network, in each launch configuration: CellB in the browser, CellB on Node and `wrangler dev`.
 
-In the browser, the kernel loads the core fragments `system.profile`, `system.commands` (its bus gated by system.security), `system.security` (attended: an Ask waits for the user's answer), `system.agents` (the sessions, on the fake model, and the approvals), `system.workbench`, `system.a2ui`, `system.appearance`, `system.host`, `system.l10n` and, where server halves run, `system.tasks`. It then installs and enables the app's two baseline fragments, both client-only:
+In the browser, the kernel loads the core fragments `system.profile`, `system.commands` (its bus gated by system.security), `system.security` (attended: an Ask waits for the user's answer), `system.agents` (the sessions, on the fake model, and the approvals), `system.workbench`, `system.a2ui`, `system.appearance`, `system.host`, `system.l10n`, `system.settings` (where the user enters fragments' secrets) and, where server halves run, `system.tasks`. It then installs and enables the app's three baseline fragments:
 
 - `todos` contributes a Todos view and three commands: `list-todos` (exposed to agents as a read), `add-todo` (exposed as a write) and `clear-todos` (not exposed: the view's Clear button calls it for the user; no agent can).
+- `model-proxy` is the model proxy (statewalker/statewalker-root#272). Its client half declares two secrets on system.profile's `secrets` point, `MODEL_API_KEY` ("Model provider key") and `MODEL_ENDPOINT` ("Model provider endpoint"); its server half gets them from the vault as env bindings and calls the provider with the key. See "The provider key" below.
 - `chat` contributes a Chat view (and its activity bar entry): one agent session's events, a message field, and the session's mode. It reaches system.agents through the client API's `agents`; the session lives in system.agents, so closing the view leaves the turn running and reopening it shows the same session.
 
 The default layout (`application.json`) opens the Todos and Chat views as tabs of the centre, the chat in front.
 
 The fake model (system.agents' README, "The fake model") answers `call <tool> [<json>]` with that tool call, then reports its result; `tools` lists the tools it was offered. So typing `call org.statewalker.todos/add-todo {"text":"milk"}` in the chat runs `add-todo` as the agent, under the policy. The policy is system.security's, set from the console for now: `platform.security.setPolicy({ actions: { read: "allow", write: "ask" } })`. An unset policy asks.
+
+### The provider key
+
+Sessions run on the fake model until the user stores a provider's key and endpoint: create the vault (the Vault view), then enter both in the Settings view, under "Model proxy". From then on, each model step goes to the model proxy, `POST /fragments/org.statewalker.model-proxy/next { messages, tools }`, with no credential; the proxy posts the same to the endpoint with `Authorization: Bearer <key>` and answers the step. The session chooses at each step by whether both secrets are set (never reading a value), so clearing one goes back to the fake model.
+
+The key stays on the proxy's side. The page holds it only inside the vault, the host gives it to model-proxy's server half alone, and nothing the agent reaches carries it: not the session's events, its tools, tool inputs or outputs, or the messages. The proxy forwards only `{ messages, tools }` (no header or field of the caller's, so the endpoint cannot be changed from the page), never follows a redirect, reports a provider's failure by its status alone, and cuts the key out of the step it answers, so a provider that echoes it gives the agent `[redacted]`.
+
+The provider speaks the session's own step format (`{ messages, tools }` in, `{ text?, toolCalls? }` out), as the tests' fake provider does; an adapter to a real provider's API is not built yet. The proxy runs with the key only in the launch configuration `browser`, where the host gives server halves their secrets from the vault; under `node` and `wrangler` every session stays on the fake model.
+
+### Approvals
 
 When the policy asks, system.agents raises the approval as a dialog ("Allow org.statewalker.todos/add-todo?") and a notification ("An agent waits for your approval") over whatever view is showing. Allow or Deny in either one answers the approval and dismisses the other; dismissing one leaves the other, and dismissing both denies the call.
 
@@ -25,7 +36,7 @@ From the repository root, after `pnpm install`:
 
 The build and the launch configurations are apps/notes' scripts run on this folder (`scripts/build.mjs` and `scripts/launch.mjs` set `STATEWALKER_APP_ROOT`, `../notes/scripts/app-root.mjs`). The shell's ServiceWorker, shard worker and server-half wiring are apps/notes' too (`src/fragments-sw.ts`, `src/fragment-shard.ts`, `src/main.tsx` import them). A template app is to hold them for every demo (statewalker/statewalker-platform#68). apps/notes' README says what each launch configuration does.
 
-`window.platform` holds the kernel, the command bus, the workbench model, system.security (`security`: `setPolicy`, `approvals()`, `answer`) and system.agents (`agents`: `start()`, `sessions()`), for the console and the tests.
+`window.platform` holds the kernel, the command bus, the workbench model, the vault and fragments' secrets (`vault`, `secrets`), system.settings (`settings`), system.security (`security`: `setPolicy`, `approvals()`, `answer`) and system.agents (`agents`: `start()`, `sessions()`), for the console and the tests.
 
 ## What the tests show
 
@@ -40,7 +51,16 @@ The build and the launch configurations are apps/notes' scripts run on this fold
 | With writes asked and the user in the Todos view, the agent's call raises the dialog (showing the input) and the notification there; nothing runs until Allow in the dialog; then the todo appears, the notification leaves, and the chat shows the call waited and the reply | Ask suspends the call; approvals reach the user from any view, as a dialog and a notification; the turn resumes once approved |
 | With writes asked, the chat closed and the dialog dismissed (Escape), the notification is still there; its Deny refuses the call; the reopened chat shows the same session and the refusal | Dismissing one leaves the other; the session runs in system.agents, not in its view |
 
-system.agents' own tests (seam 1) cover the sessions, tools, modes, capabilities and approvals in detail.
+`tests/vault-key.e2e.test.ts` (seam 2, launch configuration `browser`), against a fake provider, an HTTP server in the test that records what it receives:
+
+| Test step | Feature |
+| --- | --- |
+| Without a key, `hello` gets the fake model's answer and the provider is not called | The fake model by default, no account, no network |
+| The user creates the vault and enters the endpoint and key in Settings; a turn with a tool call reaches the provider twice, each time with `Authorization: Bearer <key>`, and the tool runs | The proxy calls the provider with the vault's key (statewalker/statewalker-root#272) |
+| A provider that echoes the key: the reply shows `[redacted]` | The proxy cuts the key out of what it answers |
+| The key is in none of the session's events (tool inputs and outputs), its tools, `system.workbench/get-context`'s answer (once there is one), the chat, the messages the provider got, or the page's requests to the proxy and their answers | Agents never see the key |
+
+`tests/model-proxy.test.ts` (seam 1) covers the proxy alone: what it forwards, redaction, no redirect, the refusals and the provider's failures. system.agents' own tests (seam 1) cover the proxy model, and the sessions, tools, modes, capabilities and approvals in detail.
 
 ## Internals
 
@@ -51,11 +71,12 @@ src/boot.ts           the shell: kernel, core fragments (with system.security an
 src/main.tsx          renders the workbench; starts the server halves where the launch configuration says
 fragments/todos/      a todo list: list-todos (agent read), add-todo (agent write), clear-todos (not exposed)
 fragments/chat/       the chat view of an agent session (the client API's agents)
+fragments/model-proxy/ the model proxy: its secrets (client), the proxy (server/proxy.js) in its fragment DO
 scripts/              apps/notes' build and launch run on this folder
 tests/                the seam-2 browser tests
 ```
 
-`boot()` creates one slot bus for the kernel and system.security, system.security attended, system.commands with its gate, and system.agents with the bus, system.security, the slot bus and the workbench's dialogs and notifications, then installs the client API with `agents`. The rest is apps/notes' boot, trimmed: no settings, fragment manager, placement or language picker.
+`boot()` creates one slot bus for the kernel and system.security, system.security attended, system.commands with its gate, and system.agents with the bus, system.security, the slot bus and the workbench's dialogs and notifications, then installs the client API with `agents`. Sessions get the assistant's model: the proxy model (system.agents' `createProxyModel`, reaching model-proxy's server half through `BootOptions.modelProxy`, given by `main.tsx` in the launch configuration `browser`) while the key and endpoint are set, else the fake model. The rest is apps/notes' boot, trimmed: no fragment manager, placement or language picker.
 
 ## License
 

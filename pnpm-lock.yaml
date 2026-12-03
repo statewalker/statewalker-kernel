@@ -329,6 +329,9 @@ importers:
       '@statewalker/system.security':
         specifier: workspace:^
         version: link:../../fragments/system.security
+      '@statewalker/system.settings':
+        specifier: workspace:^
+        version: link:../../fragments/system.settings
       '@statewalker/system.tasks':
         specifier: workspace:^
         version: link:../../fragments/system.tasks

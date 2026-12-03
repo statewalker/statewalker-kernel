@@ -6,6 +6,7 @@ import "@statewalker/system.workbench/client.css";
 import "@statewalker/system.a2ui/client.css";
 import "@statewalker/system.appearance/client.css";
 import "@statewalker/system.profile/client.css";
+import "@statewalker/system.settings/client.css";
 import "./app.css";
 import type { Kernel } from "@statewalker/kernel.core";
 import { createSurfaceDock } from "@statewalker/system.a2ui/client";
@@ -14,7 +15,7 @@ import type { FragmentSecrets } from "@statewalker/system.profile";
 import { WorkbenchView } from "@statewalker/system.workbench/client";
 import { createRoot } from "react-dom/client";
 import { dropFragmentsServiceWorker, readLaunchConfig } from "../../notes/src/fragment-servers.js";
-import { boot } from "./boot.js";
+import { boot, MODEL_PROXY_ID } from "./boot.js";
 
 const base = new URL(".", document.baseURI);
 const launch = await readLaunchConfig(base);
@@ -73,6 +74,13 @@ const platform = await boot({
                 ready().catch(() => {});
               },
               serverHalf: (id: string) => ready().then(() => window.fragmentServers?.ensure(id)),
+              // The model proxy, its server half in this origin given the vault's key: each step
+              // first brings the server half up to date with the secrets (a key just entered).
+              modelProxy: async (request: Request) => {
+                await ready();
+                await window.fragmentServers?.ensure(MODEL_PROXY_ID);
+                return fetch(request);
+              },
             }
           : {}),
       }),

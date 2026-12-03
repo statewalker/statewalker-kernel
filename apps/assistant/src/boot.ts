@@ -1,9 +1,10 @@
 // The assistant's boot: the kernel with its core fragments (system.profile, the user's profile in
 // localStorage, with its vault; system.commands, its bus gated by system.security; system.security,
-// attended, so an Ask waits for the user; system.agents, its sessions on the fake model, raising
-// approvals as the workbench's dialog and notification; system.workbench; system.a2ui;
-// system.appearance; system.host; system.l10n; system.tasks where server halves run), the client
-// API (with `agents`) installed, and the app's fragments (application.json's baseline on a fresh
+// attended, so an Ask waits for the user; system.agents, its sessions on the fake model, or on the
+// provider through the model proxy once the user stored its key in the vault, raising approvals as
+// the workbench's dialog and notification; system.workbench; system.a2ui; system.appearance;
+// system.host; system.l10n; system.settings, where the user enters fragments' secrets;
+// system.tasks where server halves run), the client API (with `agents`) installed, and the app's fragments (application.json's baseline on a fresh
 // profile, the profile's records afterwards) installed, enabled and activated. React-free; main.tsx
 // renders the result. apps/notes' boot (../../notes/src/boot.ts) is the full one this trims.
 import { type ClientServersHost, installClient } from "@statewalker/client.core";
@@ -32,7 +33,10 @@ import {
   systemA2uiArchive,
 } from "@statewalker/system.a2ui";
 import {
+  type AgentModel,
   type Agents,
+  createFakeModel,
+  createProxyModel,
   createSystemAgents,
   SYSTEM_AGENTS_ID,
   systemAgentsArchive,
@@ -79,6 +83,12 @@ import {
   systemSecurityArchive,
 } from "@statewalker/system.security";
 import {
+  createSystemSettings,
+  type Settings,
+  SYSTEM_SETTINGS_ID,
+  systemSettingsArchive,
+} from "@statewalker/system.settings";
+import {
   createSystemTasks,
   type QueueOperation,
   queueErrorFromData,
@@ -117,6 +127,8 @@ export interface Platform {
   readonly security: SystemSecurity;
   /** system.agents: the agent sessions (`start()`, `sessions()`), their tools and events. */
   readonly agents: Agents;
+  /** system.settings: fragments' settings and declared secrets (the model proxy's key). */
+  readonly settings: Settings;
   readonly tasks?: SystemTasks;
   readonly application: ApplicationDefinition;
   readonly firstRun: boolean;
@@ -153,6 +165,41 @@ export interface BootOptions {
   /** Called once the kernel has installed the app's fragments, before client activation. */
   readonly started?: (kernel: Kernel, system: { readonly secrets: FragmentSecrets }) => void;
   readonly bindings?: readonly string[];
+  /**
+   * How to reach the model proxy (model-proxy's server half), where the host gives server halves
+   * their secrets from the vault (the launch configuration `browser`). With it, a session's step
+   * goes through the proxy while the provider's key and endpoint are set; without, every session
+   * runs on the fake model.
+   */
+  readonly modelProxy?: (request: Request) => Promise<Response>;
+}
+
+/** The fragment whose server half is the model proxy (statewalker-root#272). */
+export const MODEL_PROXY_ID = "org.statewalker.model-proxy";
+/** The secrets it declares: the provider's key and endpoint, given to its server half alone. */
+const MODEL_PROXY_SECRETS = ["MODEL_API_KEY", "MODEL_ENDPOINT"];
+
+/**
+ * The model of the assistant's sessions: each step goes to the model proxy while the provider's
+ * key and endpoint are set in the vault, else to the fake model. The choice reads only whether
+ * they are set, never a value; the proxy model carries no credential (statewalker-root#272).
+ */
+function assistantModel(secrets: FragmentSecrets, proxy: AgentModel | undefined): AgentModel {
+  const fake = createFakeModel();
+  const providerSet = async () => {
+    if (!proxy) return false;
+    await secrets.settled();
+    const entry = secrets.state().fragments.find((f) => f.fragment === MODEL_PROXY_ID);
+    return MODEL_PROXY_SECRETS.every(
+      (name) => entry?.secrets.find((s) => s.name === name)?.set === true,
+    );
+  };
+  return {
+    id: proxy ? "proxy, else fake" : fake.id,
+    async next(request) {
+      return (proxy && (await providerSet()) ? proxy : fake).next(request);
+    },
+  };
 }
 
 /** `load` run once, its promise shared. */
@@ -302,6 +349,7 @@ export async function boot({
   serverHalf,
   started,
   bindings,
+  modelProxy,
 }: BootOptions): Promise<Platform> {
   const definition: ApplicationDefinition = application;
   const system = createSystemProfile({
@@ -331,7 +379,18 @@ export async function boot({
   });
   // Agent sessions on the fake model (the default), their tool calls through the gate, approvals
   // raised from any view as the workbench's dialog and notification.
+  // A session's model: the provider through the model proxy once its key is in the vault (the
+  // proxy adds the key; the session never holds it), else the fake one.
   const agents = createSystemAgents({
+    model: assistantModel(
+      system.secrets,
+      modelProxy
+        ? createProxyModel({
+            url: new URL(`fragments/${MODEL_PROXY_ID}/next`, base).href,
+            fetch: modelProxy,
+          })
+        : undefined,
+    ),
     commands: commands.bus,
     security,
     slots,
@@ -341,11 +400,21 @@ export async function boot({
   });
   const a2ui = createSystemA2ui({ commands: commands.bus });
   const host = createSystemHost({ defaults: createBrowserHostServices() });
+  // Fragments' settings and their declared secrets (the model proxy's key), entered into the vault.
+  const settings = createSystemSettings({
+    profile,
+    l10n: l10n.l10n,
+    secrets: system.secrets,
+  });
   const coreModules: Record<string, () => Promise<Record<string, unknown>>> = {
     [SYSTEM_WORKBENCH_ID]: async () => workbench.module,
     [SYSTEM_PROFILE_ID]: once(async () => {
       const client = await import("@statewalker/system.profile/client");
       return client.vaultModule(system.vault);
+    }),
+    [SYSTEM_SETTINGS_ID]: once(async () => {
+      const client = await import("@statewalker/system.settings/client");
+      return client.settingsModule(settings.settings);
     }),
   };
   let tasks: SystemTasks | undefined;
@@ -362,12 +431,14 @@ export async function boot({
       systemAppearanceArchive,
       systemHostArchive,
       systemL10nArchive,
+      systemSettingsArchive,
       ...(servers ? [systemTasksArchive] : []),
     ],
     profile,
     baseline: definition.baseline,
     onError: (id, aspect, error) => console.error(`[kernel] ${id} (${aspect}):`, error),
     removeData: async (fragment) => {
+      settings.removeData(fragment.id);
       await system.secrets.removeData(fragment.id);
     },
     resolvers: {
@@ -398,6 +469,7 @@ export async function boot({
         if (fragment.id === SYSTEM_APPEARANCE_ID) return appearance.activate(context);
         if (fragment.id === SYSTEM_HOST_ID) return host.activate(context);
         if (fragment.id === SYSTEM_L10N_ID) return l10n.activate(context);
+        if (fragment.id === SYSTEM_SETTINGS_ID) return settings.activate(context);
         if (fragment.id === SYSTEM_TASKS_ID && tasks) return tasks.activate(context);
         return activateClient(base, fragment, context, serverHalf);
       },
@@ -409,6 +481,7 @@ export async function boot({
     notifications: workbench.workbench.notifications,
     host: host.services,
     l10n: l10n.l10n,
+    settings: settings.settings,
     agents: agents.agents,
     ...(servers ? { servers } : {}),
   });
@@ -440,6 +513,7 @@ export async function boot({
     l10n: l10n.l10n,
     security,
     agents: agents.agents,
+    settings: settings.settings,
     ...(tasks ? { tasks } : {}),
     application: definition,
     firstRun,
