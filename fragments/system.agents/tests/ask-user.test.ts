@@ -200,4 +200,27 @@ describe("system.agents/ask-user", () => {
     await until(() => p.agents.questions().length === 0, "the questions withdrawn");
     expect(p.a2ui?.surfaces()).toEqual([]);
   });
+
+  it("closing the session while the surface is being placed withdraws it once placed", async () => {
+    const p = await asking();
+    const a2ui = p.a2ui as NonNullable<typeof p.a2ui>;
+    // system.a2ui waits for its catalog before placing: hold the placement until released.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const process = a2ui.process.bind(a2ui);
+    (a2ui as { process: typeof a2ui.process }).process = async (messages, options) => {
+      await held;
+      return process(messages, options);
+    };
+    const turn = p.session.send(`call ${ASK} {"question":"Your name?"}`);
+    await until(() => eventsOf(p.session, "tool-call").length === 1, "the call");
+    p.session.close();
+    release();
+    await turn;
+    await until(() => a2ui.surfaces().length === 0, "the surface withdrawn");
+    expect(p.agents.questions()).toEqual([]);
+    expect(p.shown.every((q) => q.length === 0)).toBe(true);
+  });
 });

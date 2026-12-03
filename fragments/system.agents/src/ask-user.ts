@@ -306,29 +306,34 @@ export function createQuestions(options: {
       settle: (result) => settle(result),
       withdraw: () => surfaces.delete(surfaceId),
     });
-    const { errors } = await surfaces.process(
-      {
-        version: "1.0",
-        createSurface: {
-          surfaceId,
-          catalogId: surfaces.catalogId,
-          components: form?.components ?? input.surface?.components,
-          dataModel: form?.dataModel ?? input.surface?.dataModel ?? {},
-        },
-      },
-      { origin: "agent", title, ...(capability ? { caller: { capability } } : {}), onAction },
-    );
-    if (errors.length > 0) {
-      // Refused whole (system.a2ui keeps no part of it): the agent learns why, the user sees nothing.
-      waiting.delete(id);
-      surfaces.delete(surfaceId);
-      return { status: "refused", errors: errors.map(errorText) };
-    }
-    if (!waiting.has(id)) return answered; // removed while it was being placed
+    // Listen before placing: system.a2ui may wait (its catalog loading) while the call is aborted.
     signal?.addEventListener("abort", onAbort, { once: true });
-    notify();
-    session?.asked(question);
     try {
+      const { errors } = await surfaces.process(
+        {
+          version: "1.0",
+          createSurface: {
+            surfaceId,
+            catalogId: surfaces.catalogId,
+            components: form?.components ?? input.surface?.components,
+            dataModel: form?.dataModel ?? input.surface?.dataModel ?? {},
+          },
+        },
+        { origin: "agent", title, ...(capability ? { caller: { capability } } : {}), onAction },
+      );
+      if (!waiting.has(id)) {
+        // Settled while it was being placed (aborted, withdrawn): the surface placed since goes.
+        surfaces.delete(surfaceId);
+        return await answered;
+      }
+      if (errors.length > 0) {
+        // Refused whole (system.a2ui keeps no part of it): the agent learns why, the user sees nothing.
+        waiting.delete(id);
+        surfaces.delete(surfaceId);
+        return { status: "refused", errors: errors.map(errorText) };
+      }
+      notify();
+      session?.asked(question);
       return await answered;
     } finally {
       signal?.removeEventListener("abort", onAbort);
