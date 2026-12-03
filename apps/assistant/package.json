@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The assistant demo of the platform: agent sessions (system.agents) on a fake model, the agent-exposed commands as tools under system.security's Allow/Ask/Block policy, approvals from any view, and a minimal chat fragment.",
+  "description": "The assistant demo of the platform: agent sessions (system.agents) on a fake model, the agent-exposed commands as tools under system.security's Allow/Ask/Block policy, approvals and ask-user surfaces from any view, a server half's own A2UI surface, and a minimal chat fragment.",
   "license": "MIT",
   "scripts": {
     "build": "node scripts/build.mjs",
