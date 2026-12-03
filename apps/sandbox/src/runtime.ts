@@ -6,7 +6,12 @@
 // `call`, `listFiles`, `readFile`, `writeFile`), and the global `fetch` proxied by the broker.
 // Nothing here holds authority: the user's script shares this realm and can reach everything in
 // it, the ports included, so every check is the broker's.
-import { createProjectRuntime, WorkerEntrypoint, type WorkerModule } from "@statewalker/cellb";
+import {
+  createProjectRuntime,
+  type SyncSqlDriver,
+  WorkerEntrypoint,
+  type WorkerModule,
+} from "@statewalker/cellb";
 import { MemFilesApi } from "@statewalker/webrun-files-mem";
 import { type BrokerClient, connectBroker } from "./broker-client.js";
 import { CONNECT, READY, type RunResult } from "./protocol.js";
@@ -30,10 +35,29 @@ function brokerEntrypoint(broker: BrokerClient) {
   };
 }
 
+/** CellB's own database of the class migrations applied (`__cellb/migrations`). */
+const MIGRATIONS_RECORD = "__cellb/migrations";
+
+/** A database that answers every statement with no rows and keeps nothing. */
+function emptyDatabase(): SyncSqlDriver {
+  return {
+    exec: () => ({ columnNames: [], rows: [], rowsWritten: 0 }),
+    databaseSize: () => 0,
+    takeDirtyPages: () => undefined,
+    close: () => {},
+    loadExtension: (name) => {
+      throw new Error(`sandboxes load no SQLite extension (${name})`);
+    },
+  };
+}
+
 async function run(broker: BrokerClient, code: string): Promise<RunResult> {
   const files = new MemFilesApi();
   const host = {
-    openSql: () => {
+    openSql: (cell: string) => {
+      // CellB (from 0.21.0) opens its class-migrations record at each project start, migrations
+      // or not: a sandbox's projects declare none, so it reads an empty database that keeps nothing.
+      if (cell === MIGRATIONS_RECORD) return emptyDatabase();
       throw new Error("sandboxes have no Durable Object storage");
     },
     files,
