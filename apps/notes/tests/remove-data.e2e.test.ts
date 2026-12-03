@@ -1,6 +1,7 @@
 // Seam 2 (statewalker/statewalker-kernel#73): "remove with data" of a server half where a server
-// host runs it (the launch configurations node and wrangler). A plain removal keeps the fragment's
-// DO data, so a reinstall finds it; "remove with data" deletes it, so a reinstall starts empty.
+// host runs it (the launch configurations node, wrangler and celld; which run: tests/runtimes.ts).
+// A plain removal keeps the fragment's DO data, so a reinstall finds it; "remove with data"
+// deletes it, so a reinstall starts empty.
 // The browser launch configuration's twin is tests/notes-export.e2e.test.ts.
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,11 +9,11 @@ import { join, resolve } from "node:path";
 import { type Browser, chromium, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Launched, launch } from "../scripts/launch.mjs";
+import { runtimes } from "./runtimes.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DIST = join(ROOT, "dist");
 const EXPORT = "org.statewalker.notes-export";
-const HAS_WRANGLER = existsSync(join(ROOT, "node_modules", ".bin", "wrangler"));
 
 let browser: Browser;
 beforeAll(async () => {
@@ -69,8 +70,11 @@ const exportOne = (page: Page) =>
     if (!res.ok) throw new Error(`export: ${res.status}`);
   }, EXPORT);
 
-for (const mode of ["node", "wrangler"] as const) {
-  describe.skipIf(mode === "wrangler" && !HAS_WRANGLER)(`remove with data on ${mode}`, () => {
+const SERVER_RUNTIMES = runtimes(["node", "wrangler", "celld"]);
+// The browser alone (CI's browser job): its twin is tests/notes-export.e2e.test.ts.
+if (SERVER_RUNTIMES.length === 0) it.skip("remove with data on a server host: none in this run");
+for (const mode of SERVER_RUNTIMES) {
+  describe(`remove with data on ${mode}`, () => {
     let app: Launched;
     let data: string;
     beforeAll(async () => {
