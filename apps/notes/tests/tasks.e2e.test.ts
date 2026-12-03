@@ -1,5 +1,6 @@
 // Seam 2 (statewalker/statewalker-root#409): system.tasks' queue in its fragment DO, on every host
-// of the server-half tracer (scripts/launch.mjs: browser, node, wrangler). notes-export's
+// of the server-half tracer (scripts/launch.mjs: browser, node, wrangler, celld; which run:
+// tests/runtimes.ts). notes-export's
 // `export-slowly` is exposed as a task: the Exports view starts it, follows its job log (over a
 // reload, after the last stamp it showed), shows the reply, and cancels it. A task waiting while its
 // fragment is disabled survives a restart of the host and is processed once the fragment returns.
@@ -10,13 +11,13 @@ import { join, resolve } from "node:path";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Launched, launch } from "../scripts/launch.mjs";
+import { runtimes } from "./runtimes.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DIST = join(ROOT, "dist");
 const NOTES = "org.statewalker.notes";
 const EXPORT = "org.statewalker.notes-export";
 const SLOWLY_SUBJECT = `fragments.${EXPORT}.export-slowly`;
-const HAS_WRANGLER = existsSync(join(ROOT, "node_modules", ".bin", "wrangler"));
 
 let browser: Browser;
 beforeAll(async () => {
@@ -98,8 +99,8 @@ const exportsCount = (page: Page) =>
     return ((await res.json()) as { exports: unknown[] }).exports.length;
   }, EXPORT);
 
-for (const mode of ["browser", "node", "wrangler"] as const) {
-  describe.skipIf(mode === "wrangler" && !HAS_WRANGLER)(`system.tasks on ${mode}`, () => {
+for (const mode of runtimes(["browser", "node", "wrangler", "celld"])) {
+  describe(`system.tasks on ${mode}`, () => {
     let app: Launched;
     let data: string | undefined;
     beforeAll(async () => {

@@ -7,18 +7,31 @@
 //             share (src/fragment-servers.ts); this server serves files only;
 //   node      CellB on Node: one fragment host holding every server half (`createFragmentHost`),
 //             its data under `--data` (memory by default); `/peers/<peer-id>/fragments/…` too;
-//   wrangler  `wrangler dev`, one per server half, each fragment's Worker routing
-//             `/fragments/<id>/…` to its fragment DO; this server forwards to it.
+//   wrangler  `wrangler dev` (workerd), one per server half, each fragment's Worker routing
+//             `/fragments/<id>/…` to its fragment DO; this server forwards to it;
+//   celld     `celld dev`, the same way: one per server half, bundled by wrangler (`deploy
+//             --dry-run`), the binary at CELLD_BIN, else ~/.cache/celld/celld
+//             (statewalker/statewalker-root#279).
 //
-//   node scripts/launch.mjs <browser|node|wrangler> [--port 4173] [--data <dir>] [--peer-id <id>]
+//   node scripts/launch.mjs <browser|node|wrangler|celld> [--port 4173] [--data <dir>] [--peer-id <id>]
 //
 // `launch(mode, options)` is the same for the tests.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { APP_NAME, APP_PACKAGE, APP_ROOT } from "./app-root.mjs";
 import { answerPlacement, placementOf, readPlacementRecord } from "./placement.mjs";
 import { serveStatic } from "./static-server.mjs";
@@ -395,9 +408,124 @@ async function wranglerDev({ id, dir }, { persistTo, secret }) {
   };
 }
 
+/** Where the `celld` launch configuration finds celld: CELLD_BIN, else ~/.cache/celld/celld. */
+export function celldBin() {
+  return process.env.CELLD_BIN ?? join(homedir(), ".cache", "celld", "celld");
+}
+
+/** The esbuild binary wrangler depends on. */
+function esbuildBin() {
+  const wrangler = realpathSync(join(ROOT, "node_modules", "wrangler", "package.json"));
+  const pkg = createRequire(wrangler).resolve("esbuild/package.json");
+  return join(dirname(pkg), "bin", "esbuild");
+}
+
+/** A child process in its own group, stopped as a whole, and whenever this process exits. */
+function spawnGroup(bin, args, options) {
+  const child = spawn(bin, args, { ...options, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const killGroup = (signal) => {
+    try {
+      process.kill(-(/** @type {number} */ (child.pid)), signal);
+    } catch {
+      // gone already
+    }
+  };
+  const onExit = () => killGroup("SIGKILL");
+  process.once("exit", onExit);
+  child.once("exit", () => process.off("exit", onExit));
+  let log = "";
+  child.stdout?.on("data", (d) => (log += d));
+  child.stderr?.on("data", (d) => (log += d));
+  return { child, killGroup, log: () => log };
+}
+
+/**
+ * `celld dev` for one server half; resolves once it answers. celld bundles nothing the way
+ * wrangler does, and writes its state (`.celld/`) beside the project, so the project it runs is
+ * a folder of this launch's state: the Worker as wrangler bundles it for Cloudflare (`deploy
+ * --dry-run`), and a `wrangler.json` naming it, with the source's bindings and migrations and the
+ * launch's secret as a var. Removing that folder removes the server half's data.
+ */
+async function celldDev({ id, dir }, { persistTo, secret }) {
+  const bin = celldBin();
+  if (!existsSync(bin))
+    throw new Error(`celld not found at ${bin}: set CELLD_BIN, or download celld there`);
+  const project = join(persistTo, id);
+  mkdirSync(project, { recursive: true });
+  const wranglerBin = join(ROOT, "node_modules", ".bin", "wrangler");
+  const bundled = join(project, "bundle");
+  await new Promise((done, failed) => {
+    const run = spawnGroup(wranglerBin, ["deploy", "--dry-run", "--outdir", bundled], {
+      cwd: dir,
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" },
+    });
+    run.child.once("exit", (code) =>
+      code === 0
+        ? done(undefined)
+        : failed(
+            new Error(`wrangler could not bundle ${id} for celld:\n${run.log().slice(-2000)}`),
+          ),
+    );
+  });
+  const source = parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).value;
+  const { main: _main, $schema: _schema, ...config } = source;
+  writeFileSync(
+    join(project, "wrangler.json"),
+    JSON.stringify(
+      {
+        ...config,
+        main: "bundle/index.js",
+        vars: { ...(config.vars ?? {}), ...(secret ? { LAUNCH_SECRET: secret } : {}) },
+      },
+      null,
+      2,
+    ),
+  );
+  const port = await freePort();
+  const { child, killGroup, log } = spawnGroup(bin, ["dev", ".", "--port", String(port)], {
+    cwd: project,
+    // celld bundles the project with esbuild, which it does not ship: the one wrangler uses.
+    env: { ...process.env, CELLD_ESBUILD: process.env.CELLD_ESBUILD ?? esbuildBin() },
+  });
+  const base = `http://127.0.0.1:${port}`;
+  for (let i = 0; ; i++) {
+    if (child.exitCode !== null)
+      throw new Error(`celld dev for ${id} exited:\n${log().slice(-2000)}`);
+    try {
+      await fetch(`${base}/`);
+      break;
+    } catch {
+      if (i > 600) {
+        killGroup("SIGKILL");
+        throw new Error(`celld dev for ${id} did not start:\n${log().slice(-2000)}`);
+      }
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+  return {
+    base,
+    close: () =>
+      new Promise((done) => {
+        if (child.exitCode !== null || child.signalCode !== null) {
+          killGroup("SIGKILL");
+          return done(undefined);
+        }
+        child.once("exit", () => {
+          killGroup("SIGKILL");
+          done(undefined);
+        });
+        killGroup("SIGTERM");
+        setTimeout(() => killGroup("SIGKILL"), 5_000).unref();
+      }),
+  };
+}
+
+/** The dev server that runs one server half, per launch configuration. */
+const DEV_SERVERS = { wrangler: wranglerDev, celld: celldDev };
+
 /**
  * Serve the built app in a launch configuration.
- * @param {"browser" | "node" | "wrangler"} mode
+ * @param {"browser" | "node" | "wrangler" | "celld"} mode
  * @param {{
  *   port?: number;
  *   data?: string;
@@ -512,6 +640,7 @@ export async function launch(mode, options = {}) {
       mode,
       url: server.url,
       host,
+      setEnabled: (id, on) => (on ? host.enable(id) : host.disable(id)),
       async close() {
         await server.close();
         await jobs?.stop();
@@ -519,12 +648,16 @@ export async function launch(mode, options = {}) {
       },
     };
   }
-  if (mode === "wrangler") {
+  if (mode === "wrangler" || mode === "celld") {
+    const devServer = DEV_SERVERS[mode];
     const workers = new Map();
     // Each server half's state where this launch can delete it ("remove with data"): under
     // `data`, else a folder of the app's own kept across runs (gitignored, as wrangler's default
     // in each fragment's source folder was; that one is no longer read).
-    const state = data ?? join(ROOT, ".wrangler", "launch-state");
+    const state =
+      data ?? join(ROOT, ".wrangler", mode === "wrangler" ? "launch-state" : "celld-state");
+    // Server halves this launch has disabled: answered 503 here, their Worker never reached.
+    const disabled = new Set();
     /** What every forwarded request carries, and the Workers take nothing without. */
     const secret = randomUUID();
     const fragments = new Map(serverFragments().map((f) => [f.id, f]));
@@ -534,7 +667,7 @@ export async function launch(mode, options = {}) {
       await workers.get(id)?.close();
       workers.delete(id);
       rmSync(join(state, id), { recursive: true, force: true });
-      workers.set(id, await wranglerDev(fragments.get(id), { persistTo: state, secret }));
+      workers.set(id, await devServer(fragments.get(id), { persistTo: state, secret }));
     });
     const stopWorkers = async () => {
       for (const w of workers.values()) await w.close();
@@ -542,7 +675,7 @@ export async function launch(mode, options = {}) {
     let server;
     try {
       for (const fragment of fragments.values())
-        workers.set(fragment.id, await wranglerDev(fragment, { persistTo: state, secret }));
+        workers.set(fragment.id, await devServer(fragment, { persistTo: state, secret }));
       server = await serveStatic(DIST, port, {
         launch: { fragments: "server", ...(peerId ? { peerId } : {}) },
         handle: async (request) => {
@@ -555,6 +688,11 @@ export async function launch(mode, options = {}) {
           if (fromElsewhere(request)) return refusedElsewhere();
           if (simplePost(request)) return refusedSimple();
           const worker = workers.get(target.id);
+          if (worker && disabled.has(target.id))
+            return new Response(`fragment "${target.id}" is disabled`, {
+              status: 503,
+              headers: { "content-type": "text/plain" },
+            });
           if (!worker)
             return new Response(`no fragment "${target.id}" on this host`, {
               status: 404,
@@ -589,15 +727,20 @@ export async function launch(mode, options = {}) {
     return {
       mode,
       url: server.url,
-      /** Each server half's own `wrangler dev` address (for tests: it answers this server only). */
+      /** Each server half's own dev server address (for tests: it answers this server only). */
       workerBases: () => new Map([...workers].map(([id, w]) => [id, w.base])),
+      async setEnabled(id, on) {
+        if (!fragments.has(id)) throw new Error(`no fragment "${id}" on this host`);
+        if (on) disabled.delete(id);
+        else disabled.add(id);
+      },
       async close() {
         await server.close();
         await stopWorkers();
       },
     };
   }
-  throw new Error(`unknown launch configuration "${mode}": browser, node or wrangler`);
+  throw new Error(`unknown launch configuration "${mode}": browser, node, wrangler or celld`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -606,7 +749,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const i = rest.indexOf(`--${name}`);
     return i < 0 ? undefined : rest[i + 1];
   };
-  const app = await launch(/** @type {"browser" | "node" | "wrangler"} */ (mode), {
+  const app = await launch(/** @type {"browser" | "node" | "wrangler" | "celld"} */ (mode), {
     port: Number(flag("port") ?? process.env.PORT ?? 4173),
     data: flag("data"),
     peerId: flag("peer-id"),

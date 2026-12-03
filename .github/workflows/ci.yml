@@ -26,6 +26,54 @@ jobs:
       # fixes the browser revision); the runner has no browsers, so install that one first.
       setup: pnpm --filter @statewalker/notes.app exec playwright install --with-deps chromium
 
+  # The fragments' server halves on each Workers / Durable Objects runtime, one job each, so each
+  # passes or fails on its own (statewalker/statewalker-root#279): apps/notes' server-half tests
+  # (tests/runtimes.ts) against CellB in the browser, CellB on Node, workerd (`wrangler dev`, for
+  # Cloudflare) and celld. The `ci` job runs every other test.
+  runtimes:
+    name: runtime (${{ matrix.runtime }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [browser, node, wrangler, celld]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build apps/notes and the packages it uses
+        run: pnpm --filter @statewalker/notes.app... run build
+
+      - name: Chromium
+        run: pnpm --filter @statewalker/notes.app exec playwright install --with-deps chromium
+
+      # The celld release cellb's interop CI pins (statewalker/cellb.dev, scripts/get-celld.sh).
+      - name: celld
+        if: matrix.runtime == 'celld'
+        env:
+          CELLD_VERSION: "0.6.3"
+        run: |
+          mkdir -p "$HOME/.cache/celld"
+          curl -fsSL "https://github.com/denoland/celld/releases/download/v$CELLD_VERSION/celld-x86_64-unknown-linux-gnu.gz" \
+            | gunzip > "$HOME/.cache/celld/celld"
+          chmod +x "$HOME/.cache/celld/celld"
+          "$HOME/.cache/celld/celld" --version
+
+      - name: Server-half tests on ${{ matrix.runtime }}
+        run: pnpm --filter @statewalker/notes.app run test:runtimes ${{ matrix.runtime }}
+
   # The lockfile-only pull request that .github/workflows/statewalker-update.yml opens: merged
   # once every other check on it passes, after checking it changes pnpm-lock.yaml alone
   # (statewalker/statewalker-ci's merge-lockfile.yml; statewalker-root docs/process/merging.md).
@@ -63,7 +111,7 @@ jobs:
   # breaking line), then opens or updates the "chore: version packages" pull request. Never
   # publishes.
   version:
-    needs: ci
+    needs: [ci, runtimes]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     concurrency:
