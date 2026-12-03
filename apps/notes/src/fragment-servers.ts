@@ -266,15 +266,21 @@ export async function startFragmentServers(
   /** Why each fragment's server half did not follow the kernel on the last pass. */
   const failures = new Map<string, unknown>();
 
-  /** One fragment made to match the kernel: loaded, reloaded on a new archive, enabled or disabled. */
-  const follow = async (fragment: InstalledFragment, want: "enabled" | "disabled") => {
-    // Another tab upgraded or rolled it back, and this tab's kernel has not followed yet: adding
-    // this archive would replace the recorded one in every tab.
+  /** Throws when the profile records another archive of `fragment` than this tab's kernel runs. */
+  const assertRecorded = async (fragment: InstalledFragment) => {
     const recorded = await recordedArchive?.(fragment.id);
     if (recorded !== undefined && recorded !== fragment.archive)
       throw new Error(
         `${fragment.id}: this tab runs ${fragment.manifest.version} (${fragment.archive}), the profile records ${recorded}: the pool waits for this tab to follow it`,
       );
+  };
+
+  /** One fragment made to match the kernel: loaded, reloaded on a new archive, enabled or disabled. */
+  const follow = async (fragment: InstalledFragment, want: "enabled" | "disabled") => {
+    // Another tab upgraded or rolled it back, and this tab's kernel has not followed yet: adding
+    // this archive would replace the recorded one in every tab. Checked first, and again right
+    // before each write to the pool, since another tab may upgrade while this pass awaits.
+    await assertRecorded(fragment);
     let state = pool.state(fragment.id);
     const next = want === "enabled" || state === undefined ? await projectOf(fragment) : undefined;
     // An upgrade (or a rollback) brought another archive, or its secrets changed: its server half
@@ -292,12 +298,16 @@ export async function startFragmentServers(
     if (state === want) return;
     if (state === undefined) {
       const { project, secrets: digest } = next ?? (await projectOf(fragment));
+      await assertRecorded(fragment);
       unsupported.set(fragment.id, (await pool.add(fragment.id, project)).unsupported);
       loaded.set(fragment.id, fragment.archive);
       loadedSecrets.set(fragment.id, digest);
       if (want === "disabled") await pool.disable(fragment.id);
     } else if (want === "disabled") await pool.disable(fragment.id);
-    else unsupported.set(fragment.id, (await pool.enable(fragment.id)).unsupported);
+    else {
+      await assertRecorded(fragment);
+      unsupported.set(fragment.id, (await pool.enable(fragment.id)).unsupported);
+    }
   };
 
   /**

@@ -482,8 +482,19 @@ async function installFragments(
   const toInstall: FragmentFiles[] = [];
   for (const [i, result] of fetched.entries()) {
     const id = ids[i] as string;
-    if (result.status === "fulfilled") toInstall.push(result.value);
-    else if (definition.baseline.includes(id)) throw result.reason;
+    if (result.status === "fulfilled") {
+      // Another tab upgraded or rolled it back while the archives were fetched
+      // (statewalker/statewalker-platform#131): the archive its record now names, so this install
+      // does not write the older one back over it.
+      const now = (await profile.get(fragmentRecordKey(id))) as FragmentRecord | undefined;
+      const before = records.get(id);
+      const changed =
+        now !== undefined && before !== undefined && now.archive !== before.archive
+          ? await archives.get(now.archive)
+          : undefined;
+      if (changed) records.set(id, now);
+      toInstall.push(changed ?? result.value);
+    } else if (definition.baseline.includes(id)) throw result.reason;
     else {
       console.warn(`[shell] ${id} is no longer served; its record is dropped:`, result.reason);
       await profile.delete(fragmentRecordKey(id));
@@ -758,12 +769,19 @@ export async function boot({
     },
   });
   // Another tab's upgrade or rollback, its record written: this tab's kernel follows it. Heard from
-  // the start, so one made while this tab boots is followed once its install has run.
-  tabs?.listen(FRAGMENT_ARCHIVE_TOPIC, ({ id }) => {
-    if (!id) return;
+  // the start, but followed only once the app's fragments are installed: then every fragment
+  // installed at another archive than its record names is followed too, which covers a signal
+  // heard, or missed, while this tab booted.
+  let appInstalled!: () => void;
+  const installed = new Promise<void>((resolve) => {
+    appInstalled = resolve;
+  });
+  const follow = (id: string) =>
     followRecord(kernel, id).catch((error: unknown) => {
       console.error(`[shell] ${id} did not follow another tab's upgrade or rollback:`, error);
     });
+  tabs?.listen(FRAGMENT_ARCHIVE_TOPIC, ({ id }) => {
+    if (id) void installed.then(() => follow(id));
   });
   installClient({
     commands: commands.bus,
@@ -815,6 +833,14 @@ export async function boot({
   await kernel.start();
 
   const firstRun = await installFragments(kernel, userProfile, roots, archives, definition);
+  appInstalled();
+  if (tabs)
+    for (const fragment of kernel.slots.getSnapshot(installedFragmentsSlot).values()) {
+      const record = (await userProfile.get(fragmentRecordKey(fragment.id))) as
+        | FragmentRecord
+        | undefined;
+      if (record && record.archive !== fragment.archive) await follow(fragment.id);
+    }
   started?.(kernel, { secrets: system.secrets, profile: userProfile });
   await kernel.activate("client");
   await kernel.activate("agent");
