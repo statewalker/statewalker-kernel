@@ -57,6 +57,18 @@ export interface ProcessOptions {
    * surface these messages create.
    */
   readonly caller?: CallerCapability;
+  /**
+   * The sender of the surfaces these messages create: the actions no component declares (an
+   * agent-wired Button's) on those surfaces go here, not to the fragment's `onAction`.
+   */
+  readonly onAction?: (action: SurfaceAction) => void;
+}
+
+/** An action no component declared, for the surface's sender. */
+export interface SurfaceAction {
+  readonly surfaceId: string;
+  readonly name: string;
+  readonly context: unknown;
 }
 
 export interface ProcessResult {
@@ -124,7 +136,7 @@ export interface SystemA2uiOptions {
   readonly legacyCatalogIds?: Readonly<Record<string, string>>;
   readonly onLog?: (entry: LogEntry) => void;
   /** Actions no component declared (agent-wired Buttons), for the surface's sender. */
-  readonly onAction?: (action: { surfaceId: string; name: string; context: unknown }) => void;
+  readonly onAction?: (action: SurfaceAction) => void;
 }
 
 export interface SystemA2ui {
@@ -153,6 +165,7 @@ interface SurfaceEntry {
   readonly origin: SurfaceOrigin;
   readonly title: string;
   readonly caller?: CallerCapability;
+  readonly onAction?: (action: SurfaceAction) => void;
   readonly processor: MessageProcessor;
   placement: SurfacePlacement;
 }
@@ -226,8 +239,15 @@ export function createSystemA2ui(options: SystemA2uiOptions = {}): SystemA2ui {
     policy: options.policy ?? (() => "ask"),
     approve: options.approve ?? (async () => false),
     onLog: options.onLog,
-    onUnrouted: (a) =>
-      options.onAction?.({ surfaceId: a.surfaceId, name: a.name, context: a.context }),
+    onUnrouted: (a) => {
+      const action = { surfaceId: a.surfaceId, name: a.name, context: a.context };
+      const sender = entries.get(a.surfaceId)?.onAction ?? options.onAction;
+      try {
+        sender?.(action);
+      } catch (error) {
+        console.error("[system.a2ui] a surface's sender threw on an action:", error);
+      }
+    },
   });
 
   function setCatalog(next: readonly ComponentDefinition[], refusals: readonly CatalogRefusal[]) {
@@ -300,7 +320,7 @@ export function createSystemA2ui(options: SystemA2uiOptions = {}): SystemA2ui {
 
   async function process(
     messages: unknown,
-    { origin, title, caller }: ProcessOptions,
+    { origin, title, caller, onAction }: ProcessOptions,
   ): Promise<ProcessResult> {
     await pending;
     const list = (Array.isArray(messages) ? messages : [messages]).map((m) =>
@@ -348,6 +368,7 @@ export function createSystemA2ui(options: SystemA2uiOptions = {}): SystemA2ui {
           origin,
           title: title ?? surfaceId,
           ...(caller ? { caller } : {}),
+          ...(onAction ? { onAction } : {}),
           processor,
           placement: "inline",
         });

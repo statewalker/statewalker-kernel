@@ -637,6 +637,9 @@ importers:
         specifier: workspace:^
         version: link:../system.security
     devDependencies:
+      '@statewalker/system.a2ui':
+        specifier: workspace:^
+        version: link:../system.a2ui
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.4

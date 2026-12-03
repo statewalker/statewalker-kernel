@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { command, eventsOf, fragment, lastReply, platform, until } from "./helpers.js";
 
 const TODOS = "org.example.todos";
+/** system.agents' own tool, offered to every session (humans are tools). */
+const ASK = "system.agents/ask-user";
 const todos = () =>
   fragment(TODOS, [
     command("list-todos", "read"),
@@ -36,9 +38,9 @@ describe("tools", () => {
     const { agents } = await platform([todos()], handlers);
     const session = agents.start();
     const ids = session.tools().map((t) => t.id);
-    expect(ids).toEqual([`${TODOS}/list-todos`, `${TODOS}/add-todo`]);
+    expect(ids).toEqual([ASK, `${TODOS}/list-todos`, `${TODOS}/add-todo`]);
     expect(ids).not.toContain(`${TODOS}/clear-todos`);
-    expect(session.tools()[0]).toMatchObject({
+    expect(session.tools()[1]).toMatchObject({
       name: "org_example_todos__list-todos",
       action: "read",
       description: "The list-todos command",
@@ -50,7 +52,7 @@ describe("tools", () => {
     const { agents, kernel } = await platform([todos()], handlers);
     const session = agents.start();
     await kernel.disable(TODOS);
-    expect(session.tools()).toEqual([]);
+    expect(session.tools().map((t) => t.id)).toEqual([ASK]);
     await kernel.enable(TODOS);
     expect(session.tools().map((t) => t.id)).toContain(`${TODOS}/list-todos`);
   });
@@ -98,7 +100,7 @@ describe("a turn with the fake model", () => {
     const { agents } = await platform([todos()], handlers);
     const session = agents.start();
     await session.send("tools");
-    expect(lastReply(session)).toBe(`Tools: ${TODOS}/list-todos, ${TODOS}/add-todo`);
+    expect(lastReply(session)).toBe(`Tools: ${ASK}, ${TODOS}/list-todos, ${TODOS}/add-todo`);
     await session.send("hello");
     expect(lastReply(session)).toBe("You said: hello");
   });
@@ -168,8 +170,8 @@ describe("the user's policy", () => {
     const session = agents.start({ mode: "read-only" });
     await session.send(`call ${TODOS}/list-todos`);
     expect(issued.map((i) => i.permissions)).toEqual([
-      [`tools.use:${TODOS}/list-todos`],
-      [`tools.use:${TODOS}/list-todos`],
+      [`tools.use:${ASK}`, `tools.use:${TODOS}/list-todos`],
+      [`tools.use:${ASK}`, `tools.use:${TODOS}/list-todos`],
     ]);
     for (const { capability } of issued) {
       await expect(
@@ -202,7 +204,7 @@ describe("modes", () => {
     expect(session.mode()).toBe("default");
     expect(agents.modes).toEqual(["default", "read-only"]);
     session.setMode("read-only");
-    expect(session.tools().map((t) => t.id)).toEqual([`${TODOS}/list-todos`]);
+    expect(session.tools().map((t) => t.id)).toEqual([ASK, `${TODOS}/list-todos`]);
     expect(eventsOf(session, "mode")).toEqual([{ type: "mode", mode: "read-only" }]);
     await session.send(`call ${TODOS}/add-todo {"text":"milk"}`);
     expect(items).toEqual([]);

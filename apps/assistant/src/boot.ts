@@ -1,8 +1,9 @@
 // The assistant's boot: the kernel with its core fragments (system.profile, the user's profile in
 // localStorage, with its vault; system.commands, its bus gated by system.security; system.security,
 // attended, so an Ask waits for the user; system.agents, its sessions on the fake model, raising
-// approvals as the workbench's dialog and notification; system.workbench; system.a2ui;
-// system.appearance; system.host; system.l10n; system.tasks where server halves run), the client
+// approvals as the workbench's dialog and notification, and ask-user's questions as A2UI surfaces;
+// system.workbench; system.a2ui; system.appearance; system.host; system.l10n; system.tasks where
+// server halves run), the client
 // API (with `agents`) installed, and the app's fragments (application.json's baseline on a fresh
 // profile, the profile's records afterwards) installed, enabled and activated. React-free; main.tsx
 // renders the result. apps/notes' boot (../../notes/src/boot.ts) is the full one this trims.
@@ -329,20 +330,24 @@ export async function boot({
     profile,
     layouts: [{ zones: { center: [...definition.layout.open] } }],
   });
+  const a2ui = createSystemA2ui({ commands: commands.bus });
   // Agent sessions on the fake model (the default), their tool calls through the gate, approvals
-  // raised from any view as the workbench's dialog and notification.
+  // raised from any view as the workbench's dialog and notification, and ask-user's questions
+  // placed as system.a2ui surfaces (the agent's), shown over any view (src/questions.tsx).
   const agents = createSystemAgents({
     commands: commands.bus,
     security,
     slots,
     dialogs: workbench.workbench.dialogs,
     notifications: workbench.workbench.notifications,
+    surfaces: a2ui.a2ui,
     ...(locale ? { locale } : {}),
   });
-  const a2ui = createSystemA2ui({ commands: commands.bus });
   const host = createSystemHost({ defaults: createBrowserHostServices() });
   const coreModules: Record<string, () => Promise<Record<string, unknown>>> = {
     [SYSTEM_WORKBENCH_ID]: async () => workbench.module,
+    // system.agents' commands (ask-user) run in this process.
+    [SYSTEM_AGENTS_ID]: async () => agents.module as unknown as Record<string, unknown>,
     [SYSTEM_PROFILE_ID]: once(async () => {
       const client = await import("@statewalker/system.profile/client");
       return client.vaultModule(system.vault);

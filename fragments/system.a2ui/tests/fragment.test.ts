@@ -183,6 +183,24 @@ describe("surfaces", () => {
     }
   });
 
+  it("accept the form fields TextField and CheckBox, bound to the data model", async () => {
+    const { a2ui } = await platform();
+    const { errors } = await a2ui.process(
+      create(
+        "form",
+        [
+          { id: "root", component: "Column", children: ["name", "ok"] },
+          { id: "name", component: "TextField", label: "Name", value: { "@path": "/name" } },
+          { id: "ok", component: "CheckBox", label: "Agree", value: { "@path": "/agree" } },
+        ],
+        { name: "", agree: false },
+      ),
+      { origin: "agent" },
+    );
+    expect(errors).toEqual([]);
+    expect(a2ui.surface("form")?.componentsModel.get("name")?.type).toBe("TextField");
+  });
+
   it("refuse an update to another origin's surface", async () => {
     const { a2ui } = await platform();
     await a2ui.process(create("s", question(), { answer: "" }), { origin: "server" });
@@ -252,6 +270,32 @@ describe("component events", () => {
     await emitComponentEvent(surface, "q", "submit", { answer: "Ada" });
     await vi.waitFor(() => expect(t.a2ui.log.at(-1)?.outcome).toBe("ran"));
     expect(t.bus.calls).toEqual([{ id: SUBMIT, options: { caller } }]);
+  });
+
+  it("no component declares go to the sender the surface was created with, not to the others", async () => {
+    const global = vi.fn();
+    const t = await platform(undefined, { onAction: global });
+    const ask = vi.fn();
+    const button = (id: string) => [
+      {
+        id: "root",
+        component: "Button",
+        child: "label",
+        action: { event: { name: "send", context: { n: 1 } } },
+      },
+      { id: "label", component: "Text", text: id },
+    ];
+    await t.a2ui.process(create("mine", button("mine")), { origin: "agent", onAction: ask });
+    await t.a2ui.process(create("other", button("other")), { origin: "server" });
+    await t.a2ui
+      .surface("mine")
+      ?.dispatchAction({ event: { name: "send", context: { n: 1 } } }, "root");
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledOnce());
+    expect(ask).toHaveBeenCalledWith({ surfaceId: "mine", name: "send", context: { n: 1 } });
+    expect(global).not.toHaveBeenCalled();
+    await t.a2ui.surface("other")?.dispatchAction({ event: { name: "send", context: {} } }, "root");
+    await vi.waitFor(() => expect(global).toHaveBeenCalledOnce());
+    expect(ask).toHaveBeenCalledOnce();
   });
 
   it("of an agent's surface pass the policy given", async () => {
