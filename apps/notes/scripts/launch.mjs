@@ -311,7 +311,8 @@ function oneAtATimeRun() {
  * on this host (statewalker/statewalker-root#262), the shell's `serverHalf` in the `node`
  * configuration: what an upgrade or a rollback swapped in. Its data is kept, and CellB applies the
  * migrations of its wrangler.jsonc the data has not had, once per tag. Answers
- * `{ version, unsupported }`: what CellB could not apply, a migration among them.
+ * `{ version, unsupported }`: the version it runs, and what CellB could not apply, a migration among
+ * them. A server half the host does not run is left alone.
  */
 const SWAP_VERSION = /^\/_launch\/fragments\/([^/]+)\/version$/;
 
@@ -855,10 +856,12 @@ export async function launch(mode, options = {}) {
         const dir = versions.get(id)?.get(version);
         if (!dir) throw Object.assign(new Error(`this host does not offer it`), { status: 404 });
         const current = running.get(id) ?? offered.get(id)?.version;
-        if (current === version && host.state(id) !== undefined)
-          return { version, unsupported: unsupported.get(id) ?? [] };
+        // A server half this host does not run (never started here, or its data handed over to
+        // another host) is left alone: the host that runs it swaps it.
+        if (host.state(id) === undefined) return { version, unsupported: [] };
+        if (current === version) return { version, unsupported: unsupported.get(id) ?? [] };
         const disabled = host.state(id) === "disabled";
-        if (host.state(id) !== undefined) await host.remove(id);
+        await host.remove(id);
         dirs.set(id, dir);
         running.set(id, version);
         saveVersions();

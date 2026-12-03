@@ -119,6 +119,8 @@ let serverKernel: Kernel | undefined;
 async function swapServerHalf(id: string): Promise<readonly string[]> {
   const version = serverKernel?.slots.getSnapshot(installedFragmentsSlot).get(id)?.manifest.version;
   if (version === undefined) throw new Error(`${id} is not installed`);
+  // Placed on another host (#263): that host runs it, and upgrades are refused (upgradeRefusal).
+  if (placement.routeOf(id) !== "local") return [];
   const response = await fetch(
     new URL(`_launch/fragments/${encodeURIComponent(id)}/version`, base),
     {
@@ -131,7 +133,12 @@ async function swapServerHalf(id: string): Promise<readonly string[]> {
     throw new Error(
       `${id} ${version}: this host did not run it (${response.status} ${await response.text()})`,
     );
-  const { unsupported = [] } = (await response.json()) as { unsupported?: string[] };
+  const answer = (await response.json()) as { version?: string; unsupported?: string[] };
+  const unsupported = answer.unsupported ?? [];
+  if (answer.version !== version)
+    throw new Error(
+      `${id}: this host runs ${answer.version ?? "no version of it"}, not ${version}`,
+    );
   if (unsupported.length)
     console.warn(`[fragments] ${id} ${version}: unsupported: ${unsupported.join("; ")}`);
   return unsupported;
@@ -139,6 +146,17 @@ async function swapServerHalf(id: string): Promise<readonly string[]> {
 
 const platform = await boot({
   base,
+  // Who cannot run another version of a server half (statewalker-root#262): the host of a fragment
+  // placed elsewhere is that host, and wrangler and celld run one version of each.
+  upgradeRefusal: (fragment) => {
+    if (!fragment.manifest.aspects.server || launch.fragments === "none") return undefined;
+    const home = placement.routeOf(fragment.id);
+    if (home !== "local")
+      return `${fragment.id} runs on another host (${home}): move it back here to upgrade or roll it back`;
+    if (launch.fragments === "server" && !launch.versions)
+      return `this host runs one version of each server half: it cannot run another version of ${fragment.id}`;
+    return undefined;
+  },
   locale: navigator.language,
   // What the host offers fragments (a Node host: host-jobs, #411).
   ...(launch.bindings ? { bindings: launch.bindings } : {}),
@@ -225,12 +243,7 @@ const platform = await boot({
                       migration: ClassMigration,
                     ) => checkMigration(fragment.id, migration, await swapServerHalf(fragment.id)),
                   }
-                : {
-                    upgradeRefusal: (fragment: InstalledFragment) =>
-                      fragment.manifest.aspects.server
-                        ? `this host runs one version of each server half: it cannot run another version of ${fragment.id}`
-                        : undefined,
-                  }),
+                : {}),
               // The server the page came from deletes the server half's data
               // (scripts/launch.mjs); one that cannot refuses, and the kernel keeps its record.
               removeServerData: async (id: string) => {
