@@ -229,7 +229,7 @@ Each state is a keyed slot, and a fragment is in every slot whose state it has r
 
 **The profile.** The kernel stays storage-free: it writes JSON values to the host's `KernelProfile` (get, set, delete by key), which `system.profile` keeps with the user's settings.
 
-- `fragments/<id>` (`fragmentRecordKey`) holds a `FragmentRecord`: `version`, `archive`, `enabled`, and after an upgrade `upgrade: { from: { version, archive }, migrations }`, the archive it replaced and the tags it ran. Written on install (enabled `false`), enable, disable, upgrade and rollback; deleted on removal.
+- `fragments/<id>` (`fragmentRecordKey`) holds a `FragmentRecord`: `version`, `archive`, `enabled`, and after an upgrade `upgrade: { from: { version, archive }, migrations }`, the archive it replaced and the tags it ran. Written on install (enabled `false`, except that a disableable core fragment keeps the user's choice, on by default), enable, disable, upgrade and rollback; deleted on removal.
 - `migrations/<id>` (`appliedMigrationsKey`) holds the fragment's data's `MigrationState`: `{ applied, started?, failed? }`, the tags applied in order, a tag started whose end was never recorded, and a tag whose migration threw. It describes the data, so a removal keeps it unless the data goes too (`withData`), and then only once `removeData` has succeeded.
 
 The kernel records the profile but does not restore from it: a host reinstalls the recorded archives from its store on start.

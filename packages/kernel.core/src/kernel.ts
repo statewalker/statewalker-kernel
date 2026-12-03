@@ -681,10 +681,14 @@ export function createKernel(options: KernelOptions): Kernel {
         const tags = readMigrations(fragment.files, fragment.manifest).migrations.map((m) => m.tag);
         await writeMigrationState(fragment.id, { applied: tags });
       }
+      // A disableable core fragment's `enabled` is the user's choice, read by the next start:
+      // kept as it was (on unless they turned it off), never reset in passing, so a start cut
+      // short before `enable` does not read as the user turning it off.
+      const disableable = fragment.core && DISABLEABLE_CORE.includes(fragment.id);
       await writeRecord(fragment.id, {
         version: fragment.manifest.version,
         archive: fragment.archive,
-        enabled: false,
+        enabled: disableable ? (await readRecord(fragment.id))?.enabled !== false : false,
       });
     }
     for (const fragment of result) join(installedFragmentsSlot, fragment);

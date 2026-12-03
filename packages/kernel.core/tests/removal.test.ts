@@ -165,6 +165,33 @@ describe("removal", () => {
     ]);
   });
 
+  it("does not mistake a start interrupted before system.agents was enabled for the user's choice", async () => {
+    const memory = createMemoryProfile();
+    let failing = true;
+    // The first start dies while enabling the core fragment before system.agents (a closed tab).
+    const profile = {
+      ...memory,
+      async set(key: string, value: unknown) {
+        if (
+          failing &&
+          key === fragmentRecordKey("system.tasks") &&
+          (value as { enabled?: boolean }).enabled
+        )
+          throw new Error("the page went away");
+        return memory.set(key, value);
+      },
+    };
+    const core = [archive(fragment("system.tasks")), archive(fragment("system.agents"))];
+    await expect(newKernel({ core, profile }).kernel.start()).rejects.toThrow(/went away/);
+    failing = false;
+    const next = newKernel({ core, profile });
+    await next.kernel.start();
+    expect(ids(next.slots.getSnapshot(enabledFragmentsSlot)).sort()).toEqual([
+      "system.agents",
+      "system.tasks",
+    ]);
+  });
+
   it("enables every other core fragment on start, whatever the profile records", async () => {
     const profile = createMemoryProfile();
     await profile.set(fragmentRecordKey("system.tasks"), {
