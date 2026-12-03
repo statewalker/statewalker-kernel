@@ -21,7 +21,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@statewalker/ui.view.shadcn";
-import { type ComponentType, type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  type ComponentType,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   type ConsentSummary,
   type FragmentEntry,
@@ -89,12 +96,16 @@ export function FragmentsView({ manager }: { manager: FragmentManager }) {
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
 
+  const refreshes = useRef(0);
   const refresh = useCallback(() => {
     setEntries(manager.list());
     setOptional(manager.optional());
     setProposals(manager.proposals());
     manager.available().then(setAvailable, (e: unknown) => setError(message(e)));
     const listed = manager.list();
+    // Refreshes overlap (a swap changes several slots): only the latest one's answer lands, so a
+    // read made mid-upgrade (its migrations not yet recorded) never replaces a later one.
+    const seq = ++refreshes.current;
     Promise.all(
       listed.map(async (entry) => {
         const [upgrades, rollback] = await Promise.all([
@@ -104,7 +115,9 @@ export function FragmentsView({ manager }: { manager: FragmentManager }) {
         return [entry.id, { upgrades, ...(rollback ? { rollback } : {}) }] as const;
       }),
     ).then(
-      (found) => setVersions(Object.fromEntries(found)),
+      (found) => {
+        if (seq === refreshes.current) setVersions(Object.fromEntries(found));
+      },
       (e: unknown) => setError(message(e)),
     );
   }, [manager]);
