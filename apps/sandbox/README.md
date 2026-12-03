@@ -60,6 +60,20 @@ A refused call rejects with an error whose `code` says why: `forbidden` (outside
 | The grant panel shows "none" for the folder, the commands and the network; the notebook's two commands are offered unchecked, and no system command; granting each one shows it | The grant is visible in the UI and empty by default |
 | With a secret in the unlocked vault: granting `system.fragments/install`, `system.profile/read-secret` or `system.security/issue` throws `SandboxGrantError`. A script that takes the broker's raw port (by patching `MessagePort.prototype.postMessage`) asks for `install` and `secret`: `unknown-operation`; a call to a system command is `forbidden`; `parent.sandboxApp` throws; its `localStorage` and IndexedDB are empty; `env` holds only `BROKER`. The answer never contains the secret, and the installed fragments are unchanged | The sandbox cannot install a fragment or read a secret |
 
+`tests/proxied-fetch.test.ts`: the sandbox's global `fetch` answers with the broker's response, and a null-body status (204, 205, 304) without a body instead of throwing.
+
+## Acceptance (spec statewalker/statewalker-root#215)
+
+Criterion 4 of the spec, with the tests that cover it (all pass on `main` in CI, in the `ci` job, in Chromium):
+
+| Criterion 4 item | Tests |
+| --- | --- |
+| A user script runs in a random-origin iframe with its own runtime | `sandbox.e2e` "runs a user script in an iframe on a random origin, in a runtime of its own"; `origin.test` |
+| Calls outside its grant are refused by the broker | `sandbox.e2e` "refuses calls outside its grant and passes granted ones"; `broker.test` (commands, the folder, the network, the raw port) |
+| The grant is visible and deny-by-default | `sandbox.e2e` (the grant panel); `broker.test` "the grant is empty by default" |
+
+`sandbox.e2e` "cannot install a fragment or read a secret" shows the trust rules of ADR `2026-11-19-code-kinds-and-trust` beyond the criterion. What the sandbox does not do yet is under "Not covered yet" below; none of it is part of the criterion.
+
 ## Internals
 
 ### Layout
