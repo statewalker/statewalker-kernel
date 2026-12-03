@@ -1,0 +1,15 @@
+// The notebook fragment of apps/sandbox: a client-only fragment whose two commands a sandbox can be
+// granted, one by one. Its notes live in its client half's memory.
+{
+  "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment.v1.schema.json",
+  "id": "org.statewalker.notebook",
+  "version": "0.1.0",
+  "name": "Notebook",
+  "description": "Short notes, for sandboxes to read and write when granted.",
+  "engines": {
+    "platform": "^0.1.0"
+  },
+  "aspects": {
+    "client": {}
+  }
+}

@@ -2,7 +2,7 @@
 
 ## What it is
 
-The kernel of a StateWalker application and its React shell. `packages/` holds the headless packages that start an application from a manifest (`backbone.*`), hold the workspace and its files (`workspace.*`), declare host capabilities (`platform.*`), and keep the state of the dock, panels, file explorer, settings and web-app projects; nothing there renders UI or depends on React. `packages-react/` holds the React renderers of that state: the substrate, the dock shell, the shadcn primitives, and the render, settings and inline views. `fragments/` holds the platform's core fragments, so far `system.commands`, `system.workbench`, `system.security`, `system.a2ui`, `system.appearance`, `system.host` and `system.profile`, and `apps/` the demo applications, so far `notes`. All packages but `kernel.core`, `fragment-build.*` and the core fragments (private for now) are published to npm under `@statewalker/*`.
+The kernel of a StateWalker application and its React shell. `packages/` holds the headless packages that start an application from a manifest (`backbone.*`), hold the workspace and its files (`workspace.*`), declare host capabilities (`platform.*`), and keep the state of the dock, panels, file explorer, settings and web-app projects; nothing there renders UI or depends on React. `packages-react/` holds the React renderers of that state: the substrate, the dock shell, the shadcn primitives, and the render, settings and inline views. `fragments/` holds the platform's core fragments, so far `system.commands`, `system.workbench`, `system.security`, `system.a2ui`, `system.appearance`, `system.host` and `system.profile`, and `apps/` the demo applications, so far `notes` and `sandbox`. All packages but `kernel.core`, `fragment-build.*` and the core fragments (private for now) are published to npm under `@statewalker/*`.
 
 ## The shape
 
@@ -28,6 +28,7 @@ packages-attic/
   backbone.*  explorer.core  platform.node  webapp.*  workspace-vcs.core   published, not used by the platform
 apps/
   notes                                                      the notes demo: the shell tracer, in the browser (private)
+  sandbox                                                    untrusted code in a random-origin iframe behind a broker (private)
 scripts/                                                     maintenance scripts (see Reference)
 tests/                                                       repository-level tests (no-React rule, release coverage)
 ```
@@ -105,7 +106,7 @@ inline.view.react ─┼─> inline.core, mime.core
 
 `packages-attic/` holds published packages the platform itself does not use: `backbone.*`, `explorer.core`, `platform.node`, `webapp.*` and `workspace-vcs.core`. They keep their names and versions and are still built, tested and released, because other projects may install them from npm; nothing in the core folders may depend on them. A package leaves the attic in one of two ways: it moves to the project that uses it, or the maintainers deprecate it on npm and delete its code.
 
-Every package is public except `kernel.core`, `client.core`, `fragment-build.*`, `system.commands`, `system.workbench` and `system.security`, which stay private until their names are confirmed and their first versions published. The one app so far, [apps/notes](apps/notes), is private: it boots the platform in the browser and carries the browser tests (seam 2, Playwright).
+Every package is public except `kernel.core`, `client.core`, `fragment-build.*`, `system.commands`, `system.workbench` and `system.security`, which stay private until their names are confirmed and their first versions published. The apps are private: [apps/notes](apps/notes) boots the platform in the browser and carries the browser tests (seam 2, Playwright); [apps/sandbox](apps/sandbox) runs untrusted code in a random-origin iframe behind a broker with visible grants.
 
 This repository is becoming the platform (statewalker-platform, specified in statewalker/statewalker-root#215), so it takes the platform's layout. `packages/` holds only UI-free, isomorphic packages: `lint:check` fails on any `react` or `react-dom` import there (a Biome rule) and on React entering without an import (`scripts/check-no-react.mjs`: `.tsx`/`.jsx` files, a tsconfig `jsx` option, React in a `package.json`); `tests/no-react-in-packages.test.ts` checks both. A core fragment's `src/` is React-free the same way (React imports and `.tsx`/`.jsx` files fail there), while its `client/` folder, the client aspect's default folder, may use React. React code goes to `packages-react/` or a fragment's `client/`, the core fragments to `fragments/` and the demos to `apps/`. The six React packages came from statewalker-shell-react (statewalker/statewalker-root#245) with their names and versions; the views of integration fragments (explorer, MIME viewers, workspace, web app, AI configuration) stay there for now.
 

@@ -1,0 +1,76 @@
+// The client aspect of the notebook: `list-notes` (a read) and `add-note` (a write) on
+// system.commands' `commands` point, their handlers exports of client/index.js.
+{
+  "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
+  "extensions": [
+    {
+      "point": "commands",
+      "data": {
+        "operation": {
+          "operationId": "list-notes",
+          "summary": "List the notes",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": { "type": "object", "additionalProperties": false }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "The notes, oldest first",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": ["notes"],
+                    "properties": { "notes": { "type": "array", "items": { "type": "string" } } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "exposures": { "agent": { "action": "read" } }
+      },
+      "reference": { "module": "./index.js", "export": "listNotes" }
+    },
+    {
+      "point": "commands",
+      "data": {
+        "operation": {
+          "operationId": "add-note",
+          "summary": "Add a note",
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["text"],
+                  "additionalProperties": false,
+                  "properties": { "text": { "type": "string", "minLength": 1 } }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "The number of notes",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": ["count"],
+                    "properties": { "count": { "type": "integer" } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "exposures": { "agent": { "action": "write" } }
+      },
+      "reference": { "module": "./index.js", "export": "addNote" }
+    }
+  ]
+}
