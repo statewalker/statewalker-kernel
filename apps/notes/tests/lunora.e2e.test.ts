@@ -118,7 +118,11 @@ async function reinstall(page: Page) {
   await waitActive(page);
 }
 
-for (const mode of runtimes(["browser", "node"] as const)) {
+const LUNORA_RUNTIMES = runtimes(["browser", "node"] as const);
+// wrangler and celld do not forward WebSocket upgrades yet: this file covers browser and node only.
+if (LUNORA_RUNTIMES.length === 0)
+  it.skip("lunora-todos: covered on browser and node, none in this run");
+for (const mode of LUNORA_RUNTIMES) {
   describe(`lunora-todos on ${mode}`, () => {
     let app: Launched;
     let data: string;
