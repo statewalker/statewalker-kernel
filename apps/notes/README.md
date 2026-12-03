@@ -249,6 +249,57 @@ While a server half is loaded again it answers 503 for a moment: CellB's pool re
 | On a phone (390×844), French retitles the tab bar ("Barre d'onglets", "Bloc-notes") and "Plus" lists the "Bloc-notes" menu and, under "Ouvrir", "Surfaces" (no French text: its inline title) | Labels reach the phone's tab bar and More menu |
 | On a tablet (820×1180), French names the zone strip ("Zone droite", "Droite (0)") and the drawer ("Aucune vue ici.", "Fermer le tiroir") | Labels reach the tablet's drawers |
 
+`tests/device-modes.e2e.test.ts` (seam 2) opens the app at a phone's, a tablet's and a desktop's width, each in a fresh profile:
+
+| Test step | Feature |
+| --- | --- |
+| At 1280×800, `data-mode="desktop"`: the menu bar, the activity bar, the notes view in a dock tab, no tab bar; the surfaces view opens in a group right of it, in the right zone | The desktop mode: one dockview whose groups are the zones; a view's preferred zone (`zone` in the `views` point) |
+| At 820×1180, `data-mode="tablet"`: the surfaces view opens in the "Right zone" drawer, not the dock; the drawer closes and the strip's "Right zone" button opens it again; a touch drag (CDP touch events) of the Notes tab to the dock's right edge splits it into a second group | The tablet mode: side zones as drawers, the centre a dockview whose panels drag by touch |
+| At 390×844, `data-mode="phone"`: the notes view alone, a "Views" tab bar with "Notes" selected, no menu bar or dock tabs; "More" lists the menu bar's Notes menu and the Surfaces view, which opens as the one panel; the Notes tab brings the notes view back | The phone mode: one panel, a bottom tab bar and a "More" menu |
+| Closing the notes tab on a desktop saves `workbench/layouts/desktop` (only the surfaces view); after a reload the notes view stays closed; resized to a phone's width the notes view is there (the phone's default layout, nothing saved for phone or tablet); back to a desktop's width it is closed again | A layout changed in one mode is saved in system.profile, survives a reload and leaves the other modes' layouts alone; the mode follows the width live |
+| For each pair (desktop then phone, desktop then tablet, phone then desktop, tablet then desktop): a layout saved in the first mode, another in the second, a reload at the second width: every mode's stored layout unchanged, the second mode's views shown, the first mode's back on resizing | A reload at one width never saves another mode's layout (the workbench starts in the width's mode) |
+| On a desktop with only a docked surface in the dock, opening the notes view puts it in the centre, left of the surface, and saves it there | A new zone group always gets an explicit place; the docked surfaces' group is never read as a zone |
+| Dragging the Notes tab (mouse) into the right zone's group saves it in the right zone, and a reload keeps it there | A panel dragged to another zone's group moves its view to that zone in the model |
+| `kernel.disable("org.statewalker.notes")` (a baseline fragment: removing it is refused) drops the notes view from the saved desktop layout; after a reload notes stays disabled, and enabling it contributes its view without opening it | A saved layout drops the views of a fragment that leaves (disabled or removed: the workbench sees the same view leaving) |
+
+`tests/lunora.e2e.test.ts` (seam 2, browser and node; statewalker/statewalker-root#532, a prototype beyond the spec) installs `lunora-todos` from the catalog through the consent screen, renders its todos with Lunora's client, follows a second tab live over a WebSocket through the fragment DO, runs a command generated from Lunora's OpenAPI document from the palette, answers 503 while disabled without waking a DO, and keeps its data over a removal unless removed with data. `tests/ws-bridge.test.ts` checks the `node` launch's WebSocket upgrade path: a malformed `Host` does not take the server down, and a handshake `ws` refuses closes the DO's socket.
+
+`tests/archive-choice.test.ts` checks which archive a boot installs again for a recorded fragment: the profile's after an upgrade or a rollback, else the catalog's, so an app update that ships a new version reaches the user.
+
+`tests/tour.e2e.test.ts` runs the tour (`pnpm tour`, above) on a fresh `node` host and fails on any page error in its 22 states.
+
+### Where each test runs
+
+`pnpm test` (the `ci` job) runs the shell's tests against the static build (`launch.json` `none`, no server halves): `notes`, `chrome`, `application`, `device-modes`, `l10n`, `settings`, `surfaces`, `host`, `vault` and `fragments-manager`. The client half is the same bundle on every host, so these features do not depend on which one serves `/fragments/…`. It also runs those that start their own launch: `notes-export` and `secrets` (`browser`), `discovery` (`browser`, `node`, `wrangler`), `move` and `move-tasks` (two `node` hosts), `host-jobs` (`node`, and `browser` for the refusal) and `tour` (`node`). `pnpm test:runtimes` (one `runtime (<name>)` job per runtime) runs `fragments` and `tasks` on `browser`, `node`, `wrangler` and `celld`; `remove-data` on `node`, `wrangler` and `celld` (its `browser` twin is `notes-export`); `lunora` on `browser` and `node` (statewalker/statewalker-platform#121); and `upgrade` on `browser` and `node`, with only its refusal on `wrangler` and `celld` (statewalker/statewalker-root#543).
+
+## Acceptance (spec statewalker/statewalker-root#215)
+
+Criterion 2 of the spec, item by item, with the tests that cover it (all pass on `main` in CI):
+
+| Criterion 2 item | Tests | Runtimes |
+| --- | --- | --- |
+| Extensions across `notes` and `notes-export` | `notes-export.e2e` "brings its action, command, menu entry and view; removed, they go and notes stays" | browser |
+| Live install, upgrade and removal of `notes-export` | `notes-export.e2e` (install, consent, removal, retry); `remove-data.e2e`; `upgrade.e2e` | install and removal: browser, node, wrangler, celld; upgrade: browser, node (wrangler and celld refuse: statewalker/statewalker-root#543) |
+| Menus, palette, keybindings, dialogs and notifications | `chrome.e2e` (all eleven tests) | static build |
+| Settings | `settings.e2e` | static build |
+| English and French switched live | `l10n.e2e`, `settings.e2e` "shows the labels in the interface language, switched live" | static build |
+| Branding in light and dark | `application.e2e` "the brand" | static build |
+| All three device modes | `device-modes.e2e` | static build |
+| `/fragments/{id}/` routing, 404/503 for unavailable fragments | `fragments.e2e` "answers 404 …", "answers 503 for a disabled fragment without waking its DO" | browser, node, wrangler, celld |
+| `openapi.json`, `host.json` and the index | `discovery.e2e` | browser, node, wrangler |
+| `url:` placement and Move to a second CellB Node host, data intact, old data kept | `move.e2e` "moves notes with its data, reads it through /fragments/, rolls back, moves and confirms" | two node hosts |
+| `/peers/{self}/…` equivalence | `fragments.e2e` "… and /peers/<self>/ as /"; `discovery.e2e` (each endpoint under `/peers/<self>/`) | browser, node, wrangler, celld |
+
+The vault (criterion 5) is `vault.e2e`; tasks and `host-jobs.node` (criterion 8) are `tasks.e2e`, `move-tasks.e2e` and `host-jobs.e2e`; Move rollback and DO class migrations once per tag (criterion 9) are `move.e2e` and `upgrade.e2e`.
+
+Not covered yet, each filed:
+- upgrades of a server half on `wrangler` and `celld`: statewalker/statewalker-root#543;
+- fragment secrets under `node`, `wrangler` and `celld`: statewalker/statewalker-platform#103, statewalker/statewalker-platform#111; across tabs: statewalker/statewalker-platform#105;
+- Move only between `node` hosts: statewalker/statewalker-platform#112;
+- the endpoints' relay on `node` and `wrangler` open to any loopback client: statewalker/statewalker-platform#114;
+- WebSocket upgrades under `wrangler` and `celld`: statewalker/statewalker-platform#121;
+- an upgrade reaches only the tab that made it: statewalker/statewalker-platform#131.
+
 ## Internals
 
 ### Layout
@@ -299,16 +350,3 @@ Which views show: the views the URL state names (`#?views=<id>,<id>`) win, opene
 ## License
 
 MIT. See [LICENSE](../../LICENSE).
-
-`tests/device-modes.e2e.test.ts` (seam 2) opens the app at a phone's, a tablet's and a desktop's width, each in a fresh profile:
-
-| Test step | Feature |
-| --- | --- |
-| At 1280×800, `data-mode="desktop"`: the menu bar, the activity bar, the notes view in a dock tab, no tab bar; the surfaces view opens in a group right of it, in the right zone | The desktop mode: one dockview whose groups are the zones; a view's preferred zone (`zone` in the `views` point) |
-| At 820×1180, `data-mode="tablet"`: the surfaces view opens in the "Right zone" drawer, not the dock; the drawer closes and the strip's "Right zone" button opens it again; a touch drag (CDP touch events) of the Notes tab to the dock's right edge splits it into a second group | The tablet mode: side zones as drawers, the centre a dockview whose panels drag by touch |
-| At 390×844, `data-mode="phone"`: the notes view alone, a "Views" tab bar with "Notes" selected, no menu bar or dock tabs; "More" lists the menu bar's Notes menu and the Surfaces view, which opens as the one panel; the Notes tab brings the notes view back | The phone mode: one panel, a bottom tab bar and a "More" menu |
-| Closing the notes tab on a desktop saves `workbench/layouts/desktop` (only the surfaces view); after a reload the notes view stays closed; resized to a phone's width the notes view is there (the phone's default layout, nothing saved for phone or tablet); back to a desktop's width it is closed again | A layout changed in one mode is saved in system.profile, survives a reload and leaves the other modes' layouts alone; the mode follows the width live |
-| For each pair (desktop then phone, desktop then tablet, phone then desktop, tablet then desktop): a layout saved in the first mode, another in the second, a reload at the second width: every mode's stored layout unchanged, the second mode's views shown, the first mode's back on resizing | A reload at one width never saves another mode's layout (the workbench starts in the width's mode) |
-| On a desktop with only a docked surface in the dock, opening the notes view puts it in the centre, left of the surface, and saves it there | A new zone group always gets an explicit place; the docked surfaces' group is never read as a zone |
-| Dragging the Notes tab (mouse) into the right zone's group saves it in the right zone, and a reload keeps it there | A panel dragged to another zone's group moves its view to that zone in the model |
-| `kernel.disable("org.statewalker.notes")` (a baseline fragment: removing it is refused) drops the notes view from the saved desktop layout; after a reload notes stays disabled, and enabling it contributes its view without opening it | A saved layout drops the views of a fragment that leaves (disabled or removed: the workbench sees the same view leaving) |

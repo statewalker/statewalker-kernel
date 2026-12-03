@@ -69,7 +69,6 @@ The build and the launch configurations are apps/notes' scripts run on this fold
 
 Headless (`ask-user` answering "unavailable" when no view follows the questions) is covered by system.agents' `ask-user.test.ts` (seam 1).
 
-
 `tests/plugins.e2e.test.ts` (seam 2, statewalker/statewalker-root#271), in each launch configuration:
 
 | Test step | Feature |
@@ -92,6 +91,23 @@ Headless (`ask-user` answering "unavailable" when no view follows the questions)
 `tests/model-proxy.test.ts` (seam 1) covers the proxy alone: what it forwards, redaction, no redirect, the refusals and the provider's failures.
 
 system.agents' own tests (seam 1) cover the proxy model, the sessions, tools, modes, capabilities, approvals, plugins and view descriptions in detail.
+
+## Acceptance (spec statewalker/statewalker-root#215)
+
+Criterion 3 of the spec, item by item, with the tests that cover it (all pass on `main` in CI, in the `ci` job):
+
+| Criterion 3 item | Tests | Runtimes |
+| --- | --- | --- |
+| Tools only for `agent`-exposed commands | `agents.e2e` "offers only the agent-exposed commands as tools", "the fake model calls an agent-exposed command; an unexposed one is refused unrun" | browser, node, wrangler |
+| Allow, Ask and Block | `agents.e2e` "Allow runs the call; Block refuses it", "Ask shows the approval in another view; approving resumes the turn" | browser, node, wrangler |
+| Approvals and `ask-user` surfaces from any view, popping out to a dock | `agents.e2e` "Ask answered from the notification, …"; `surfaces.e2e` "the fake model's ask-user shows a form over another view; …", "the user pops the question out into the dock and answers it there" | browser, node, wrangler |
+| A server half's A2UI surface | `surfaces.e2e` "a server half's surface renders, and its events reach the server half" | browser, node, wrangler |
+| Unknown components and raw HTML refused | `surfaces.e2e` "an agent surface with an unknown component or raw HTML is refused, never shown" | browser, node, wrangler |
+| A vault-held key used only by the proxy, never visible to the agent | `vault-key.e2e` "the proxy calls the provider with the stored key; the agent never sees it"; `model-proxy.test` (seam 1) | browser |
+
+Also shown, beyond criterion 3: agent plugins carried by fragments, workbench context on request, install proposals and the platform with system.agents off (`plugins.e2e`, statewalker/statewalker-root#271).
+
+Not covered yet, each filed: the vault-held key under `node` and `wrangler`, whose hosts give server halves no secrets yet (statewalker/statewalker-platform#103, statewalker/statewalker-platform#111); every session there stays on the fake model.
 
 ## Internals
 
