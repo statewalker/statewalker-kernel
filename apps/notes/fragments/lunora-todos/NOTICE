@@ -1,0 +1,4 @@
+This fragment contains files from Lunora (https://github.com/anolilab/lunora), commit 3742718,
+Copyright Daniel Bannert and the Lunora contributors, licensed under the Apache License 2.0
+(https://www.apache.org/licenses/LICENSE-2.0): lunora/schema.ts, lunora/todos.ts and
+lunora/ratelimit/schema.ts, from examples/todo-app, unchanged except for formatting.

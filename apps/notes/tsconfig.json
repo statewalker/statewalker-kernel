@@ -8,5 +8,7 @@
     "verbatimModuleSyntax": true,
     "noUncheckedIndexedAccess": true
   },
-  "include": ["src", "tests", "fragments", "scripts/*.d.mts", "vitest.config.ts"]
+  "include": ["src", "tests", "fragments", "scripts/*.d.mts", "vitest.config.ts"],
+  // Lunora's own sources: they import what `lunora codegen` writes at build time (gitignored).
+  "exclude": ["fragments/lunora-todos/lunora"]
 }

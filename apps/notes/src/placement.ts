@@ -53,6 +53,8 @@ export interface Placement {
   routeOf(id: string): FragmentRoute["host"];
   /** `request` to `<base>fragments/{id}/…`, sent to the fragment's home; any other, as it is. */
   route(request: Request): Promise<Request>;
+  /** A URL under `<base>fragments/`, at its fragment's home (a socket's URL: no body to carry). */
+  routeUrl(url: string): string;
   /** A Move not yet confirmed or rolled back, or undefined. */
   pending(id: string): Promise<PendingMove | undefined>;
   /** Moves `id`'s server half with its data to the host at `to`. Rejects with the reason, changing nothing that stays. */
@@ -138,6 +140,22 @@ export function createPlacement(options: {
   const pending = async (id: string) =>
     (await options.profile.get(moveKey(id))) as PendingMove | undefined;
 
+  /** A fragment's URL at its home, or undefined when the fragment is served here. */
+  const homeUrl = (url: string): string | undefined => {
+    if (!url.startsWith(fragments)) return undefined;
+    const rest = url.slice(fragments.length);
+    const slash = rest.search(/[/?#]/);
+    let id: string;
+    try {
+      id = decodeURIComponent(slash < 0 ? rest : rest.slice(0, slash));
+    } catch {
+      return undefined;
+    }
+    const host = table[id]?.host ?? "local";
+    if (host === "local") return undefined;
+    return new URL(`fragments/${rest}`, homeOf(host)).href;
+  };
+
   return {
     routes: () => table,
     observe(listener) {
@@ -145,25 +163,17 @@ export function createPlacement(options: {
       return () => listeners.delete(listener);
     },
     routeOf: (id) => table[id]?.host ?? "local",
+    routeUrl: (url) => homeUrl(url) ?? url,
     async route(request) {
-      if (!request.url.startsWith(fragments)) return request;
-      const rest = request.url.slice(fragments.length);
-      const slash = rest.search(/[/?#]/);
-      let id: string;
-      try {
-        id = decodeURIComponent(slash < 0 ? rest : rest.slice(0, slash));
-      } catch {
-        return request;
-      }
-      const host = table[id]?.host ?? "local";
-      if (host === "local") return request;
+      const target = homeUrl(request.url);
+      if (target === undefined) return request;
       // Its body read whole: a body passed on as a stream is a streaming upload, which browsers
       // send only over HTTP/2.
       const body =
         request.method === "GET" || request.method === "HEAD"
           ? undefined
           : await request.arrayBuffer();
-      return new Request(new URL(`fragments/${rest}`, homeOf(host)), {
+      return new Request(target, {
         method: request.method,
         headers: request.headers,
         body,

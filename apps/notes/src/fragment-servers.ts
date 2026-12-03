@@ -12,6 +12,8 @@
 // values system.profile's vault holds for the names the fragment declares, as `vars` of its
 // project. When they change (a value entered or cleared, the vault unlocked or locked) the server
 // half is loaded again with them, its data kept.
+import { createWebSocketClass } from "@statewalker/cellb";
+import { serviceWorkerConnector } from "@statewalker/cellb/browser";
 import { type FragmentTabs, joinFragmentShards } from "@statewalker/cellb/tabs";
 import {
   type InstalledFragment,
@@ -127,6 +129,12 @@ export interface FragmentServers {
    * is tried again by the next call: the shell's activation of the fragment, and its retry.
    */
   ensure(id: string): Promise<void>;
+  /**
+   * A WebSocket to a server half (`ws://<origin>/…/fragments/<id>/…`): the router ServiceWorker
+   * hands it to the shard running the fragment, its frames on a MessagePort (a ServiceWorker
+   * cannot hold a socket).
+   */
+  socket(url: string, protocols?: string | string[]): WebSocket;
   close(): Promise<void>;
 }
 
@@ -284,8 +292,11 @@ export async function startFragmentServers(
   const stopResolved = kernel.slots.observe(resolvedFragmentsSlot, () => void schedule());
   const stopSecrets = secrets?.observe(() => void schedule());
   await schedule();
+  // Sockets through the router ServiceWorker, which hands each to the shard running its fragment.
+  const Socket = createWebSocketClass(serviceWorkerConnector(serviceWorker));
   return {
     pool,
+    socket: (url, protocols) => new Socket(url, protocols),
     loadedArchive: (id) => loaded.get(id),
     settled: () => queue,
     async ensure(id) {

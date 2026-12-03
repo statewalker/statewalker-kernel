@@ -21,6 +21,7 @@
     "@codemirror/commands": "catalog:",
     "@codemirror/state": "catalog:",
     "@codemirror/view": "catalog:",
+    "@lunora/react": "catalog:",
     "@sqlite.org/sqlite-wasm": "catalog:",
     "@statewalker/cellb": "catalog:",
     "@statewalker/client.core": "workspace:^",
@@ -41,7 +42,9 @@
     "@statewalker/system.tasks": "workspace:^",
     "@statewalker/system.workbench": "workspace:^",
     "@statewalker/ui.view.shadcn": "workspace:^",
+    "@tanstack/react-query": "catalog:",
     "dockview-react": "catalog:",
+    "lunorash": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "zod": "catalog:"
@@ -53,12 +56,14 @@
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "@types/semver": "catalog:",
+    "@types/ws": "catalog:",
     "playwright": "catalog:",
     "semver": "catalog:",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:",
-    "wrangler": "catalog:"
+    "wrangler": "catalog:",
+    "ws": "catalog:"
   }
 }

@@ -102,6 +102,12 @@ catalog:
   "@sqlite.org/sqlite-wasm": ^3.54.1-build1
   # apps/notes' MCP endpoints tests (statewalker/statewalker-root#260): the official client.
   "@modelcontextprotocol/sdk": ^1.32.2
+  # apps/notes' Lunora prototype (statewalker/statewalker-root#532): Lunora is alpha, pinned exactly;
+  # in apps/notes only, never in a published package. `ws` bridges its sockets on the Node launch.
+  lunorash: 1.0.0-alpha.483
+  "@lunora/react": 1.0.0-alpha.308
+  ws: ^8.23.0
+  "@types/ws": ^8.18.1
 # Peer ranges of the React packages in packages-react/.
 catalogs:
   peers:

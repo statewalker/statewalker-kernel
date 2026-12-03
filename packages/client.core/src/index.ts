@@ -164,6 +164,11 @@ export interface ClientServersHost {
   ready(): Promise<void>;
   /** Sends a request to a server half. */
   fetch(request: Request): Promise<Response>;
+  /**
+   * Opens a WebSocket to a server half (`ws://` or `wss://`, the app's origin): a host without it
+   * carries no sockets, and `ClientServer.WebSocket` refuses (`not-installed`).
+   */
+  connect?(url: string, protocols?: string | string[]): WebSocket;
 }
 
 /** A fragment's own server half, as its client half reaches it. */
@@ -177,6 +182,13 @@ export interface ClientServer {
    * `..`) is refused with a `ServerPathError`, sent nowhere.
    */
   fetch(path: string, init?: RequestInit): Promise<Response>;
+  /**
+   * A WebSocket class bound to it (for libraries that take one, such as Lunora's client): `new`
+   * opens a socket through the host to a URL inside `base` (`ws:`/`wss:` or `http:`/`https:`,
+   * mapped to the socket scheme). A URL outside `base` is refused with a `ServerPathError`, and a
+   * host without sockets with a `ClientApiError`, both sending nothing.
+   */
+  readonly WebSocket: typeof WebSocket;
 }
 
 /** The server halves, by fragment: a fragment asks for its own. */
@@ -471,6 +483,32 @@ function inside(base: string, path: string): URL {
   return url;
 }
 
+/** WebSocket's ready states, as a class handed to libraries carries them. */
+const READY_STATES = { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 } as const;
+
+/** A WebSocket class whose sockets the host opens, only to URLs inside `baseOf()`. */
+function socketClass(baseOf: () => string): typeof WebSocket {
+  function FragmentWebSocket(url: string | URL, protocols?: string | string[]): WebSocket {
+    const host = currentServers();
+    if (!host.connect) throw new ClientApiError("not-installed");
+    const base = baseOf();
+    const asked = new URL(String(url));
+    const http = asked.protocol.replace(/^ws/, "http");
+    // Same scheme family as the base (no ws: from an https: app), then the path check of fetch.
+    if (http !== new URL(base).protocol) throw new ServerPathError(String(url));
+    const target = inside(
+      base,
+      `${asked.pathname.slice(new URL(base).pathname.length)}${asked.search}`,
+    );
+    if (`${http}//${asked.host}${asked.pathname}` !== `${target.origin}${target.pathname}`)
+      throw new ServerPathError(String(url));
+    target.protocol = target.protocol === "https:" ? "wss:" : "ws:";
+    return host.connect(target.href, protocols);
+  }
+  Object.assign(FragmentWebSocket, READY_STATES);
+  return FragmentWebSocket as unknown as typeof WebSocket;
+}
+
 /**
  * The server halves: `servers.of("<this fragment's id>")` is the fragment's own, its `fetch`
  * bound to it. Every request rejects a `ClientApiError` before the install.
@@ -493,6 +531,7 @@ export const servers: ClientServers = {
         await host.ready();
         return host.fetch(new Request(url, init));
       },
+      WebSocket: socketClass(baseOf),
     };
   },
 };
