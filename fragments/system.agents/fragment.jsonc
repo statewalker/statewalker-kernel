@@ -1,0 +1,15 @@
+// The system.agents core fragment (statewalker-root ADR 2026-11-20-kernel-and-core-fragments).
+// Kept equal to src/archive.ts by tests/fragment.test.ts.
+{
+  "$schema": "./node_modules/@statewalker/kernel.core/schemas/fragment.v1.schema.json",
+  "id": "system.agents",
+  "version": "0.1.0",
+  "name": "Agents",
+  "description": "Agent sessions using the agent-exposed commands as tools under the user's policy, their events and modes, and approvals from any view.",
+  "engines": {
+    "platform": "*"
+  },
+  "aspects": {
+    "client": {}
+  }
+}

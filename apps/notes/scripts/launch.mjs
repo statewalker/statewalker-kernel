@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// The launch configurations of apps/notes (statewalker/statewalker-root#259): the built app (`dist/`,
+// The launch configurations of apps/notes (statewalker/statewalker-root#259), or of the app
+// STATEWALKER_APP_ROOT names (scripts/app-root.mjs): the built app (`dist/`,
 // `pnpm run build` first) with its fragments' server halves served at `/fragments/{id}/…` by
 //
 //   browser   CellB in the page's origin: a ServiceWorker and a pool of shard workers the tabs
@@ -17,11 +18,12 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { APP_NAME, APP_PACKAGE, APP_ROOT } from "./app-root.mjs";
 import { answerPlacement, placementOf, readPlacementRecord } from "./placement.mjs";
 import { serveStatic } from "./static-server.mjs";
 
-const ROOT = resolve(import.meta.dirname, "..");
+const ROOT = APP_ROOT;
 /** Headers of one connection, never forwarded to the next (RFC 9110 §7.6.1), and `host`. */
 const HOP_BY_HOP = [
   "connection",
@@ -37,13 +39,13 @@ const HOP_BY_HOP = [
   "host",
 ];
 const DIST = join(ROOT, "dist");
-const BUILD = "pnpm --filter @statewalker/notes.app... run build";
+const BUILD = `pnpm --filter ${APP_PACKAGE}... run build`;
 
 // The built app and the built packages it imports (statewalker/statewalker-platform#90): without
 // them, say how to build them rather than fail on a module the build would have written.
 const notBuilt = (what) =>
   new Error(`${what} is not built: run \`${BUILD}\` from the repository root first`);
-if (!existsSync(join(DIST, "index.html"))) fail(notBuilt("apps/notes"));
+if (!existsSync(join(DIST, "index.html"))) fail(notBuilt(APP_NAME));
 const { parseJsonc } = await import("@statewalker/kernel.core").catch((error) =>
   fail(error?.code === "ERR_MODULE_NOT_FOUND" ? notBuilt("@statewalker/kernel.core") : error),
 );
@@ -609,7 +611,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     data: flag("data"),
     peerId: flag("peer-id"),
   });
-  console.log(`apps/notes (${app.mode}) on ${app.url}`);
+  console.log(`${APP_NAME} (${app.mode}) on ${app.url}`);
   const stop = () => void app.close().then(() => process.exit(0));
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);

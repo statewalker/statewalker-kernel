@@ -3,12 +3,13 @@
 // run by the Node and wrangler launch configurations beside the app's own (scripts/launch.mjs).
 // They are not in the app's catalog: the shell installs them as core fragments.
 import { readFileSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { parseJsonc } from "@statewalker/kernel.core";
+import { APP_ROOT } from "./app-root.mjs";
 
-const ROOT = resolve(import.meta.dirname, "..");
+const ROOT = APP_ROOT;
 
-/** The core fragment packages with a server half, as apps/notes depends on them. */
+/** The core fragment packages with a server half, as the app depends on them. */
 const PACKAGES = ["@statewalker/system.tasks"];
 
 /** Each one's id, its package folder (the fragment) and its server project (wrangler.jsonc). */

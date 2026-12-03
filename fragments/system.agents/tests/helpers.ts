@@ -1,0 +1,173 @@
+import { createKernel, type ExtensionReference } from "@statewalker/kernel.core";
+import { Slots } from "@statewalker/shared-slots";
+import {
+  createSystemCommands,
+  SYSTEM_COMMANDS_ID,
+  systemCommandsArchive,
+} from "@statewalker/system.commands";
+import {
+  createSystemSecurity,
+  SYSTEM_SECURITY_ID,
+  systemSecurityArchive,
+} from "@statewalker/system.security";
+import {
+  type AgentEvent,
+  type AgentModel,
+  type AgentSession,
+  createSystemAgents,
+  type Requests,
+  SYSTEM_AGENTS_ID,
+  systemAgentsArchive,
+} from "../src/index.js";
+
+const SCHEMA = "https://example.org/schemas/fragment.v1.schema.json";
+const ASPECT_SCHEMA = "https://example.org/schemas/fragment-aspect.v1.schema.json";
+
+export interface Contribution {
+  readonly point: string;
+  readonly data: Record<string, unknown>;
+  readonly reference?: ExtensionReference;
+}
+
+/** A fragment's archive: its manifest and a client aspect with these extensions. */
+export function fragment(id: string, extensions: Contribution[] = []): Record<string, string> {
+  return {
+    "fragment.jsonc": `${JSON.stringify({
+      $schema: SCHEMA,
+      id,
+      version: "1.0.0",
+      engines: { platform: "^1.0.0" },
+      aspects: { client: {} },
+    })}\n`,
+    "fragment.client.jsonc": `${JSON.stringify({ $schema: ASPECT_SCHEMA, extensions })}\n`,
+  };
+}
+
+/** A command `<id>` taking any object, its handler the module export of the same name. */
+export function command(id: string, action: "read" | "write" | "admin" | undefined): Contribution {
+  return {
+    point: "commands",
+    data: {
+      operation: {
+        operationId: id,
+        summary: `The ${id} command`,
+        requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+      },
+      ...(action ? { exposures: { agent: { action } } } : {}),
+    },
+    reference: { module: "./commands.js", export: id },
+  };
+}
+
+export type Handlers = Record<string, Record<string, (...args: never[]) => unknown>>;
+
+interface Raised {
+  readonly request: number;
+  readonly id: string;
+  readonly params: Readonly<Record<string, unknown>>;
+  readonly resolve: (answer: { action?: string }) => void;
+}
+
+/** The workbench's dialogs or notifications, as a test sees them: raised, answered, dismissed. */
+export function fakeRequests(): Requests & { readonly raised: Raised[]; open(): Raised[] } {
+  const raised: Raised[] = [];
+  const settled = new Set<number>();
+  let next = 1;
+  return {
+    raised,
+    open: () => raised.filter((r) => !settled.has(r.request)),
+    show(id, params = {}) {
+      const request = next++;
+      return new Promise((resolve) => {
+        raised.push({ request, id, params, resolve });
+      });
+    },
+    pending: () => raised.filter((r) => !settled.has(r.request)),
+    answer(request, answer) {
+      const found = raised.find((r) => r.request === request);
+      if (!found || settled.has(request)) return;
+      settled.add(request);
+      found.resolve(answer);
+    },
+  };
+}
+
+/**
+ * The real kernel with system.commands, system.security (attended) and system.agents as core
+ * fragments, the given fragments installed, enabled and active, approvals raised on fake requests.
+ */
+export async function platform(
+  archives: Record<string, string>[],
+  handlers: Handlers = {},
+  options: { model?: AgentModel } = {},
+) {
+  const slots = new Slots();
+  const security = createSystemSecurity({ slots, attended: true });
+  const commands = createSystemCommands({ gate: security.gate });
+  const dialogs = fakeRequests();
+  const notifications = fakeRequests();
+  const agents = createSystemAgents({
+    commands: commands.bus,
+    security,
+    slots,
+    dialogs,
+    notifications,
+    ...(options.model ? { model: options.model } : {}),
+  });
+  const errors: unknown[] = [];
+  const kernel = createKernel({
+    platform: { version: "1.0.0", bindings: [] },
+    slots,
+    core: [systemCommandsArchive, systemSecurityArchive, systemAgentsArchive],
+    onError: (_id, _aspect, error) => errors.push(error),
+    resolvers: {
+      module: (ref, { contributor }) => handlers[contributor.id]?.[ref.export ?? "default"],
+    },
+    activators: {
+      client: (f, context) =>
+        f.id === SYSTEM_COMMANDS_ID
+          ? commands.activate(context)
+          : f.id === SYSTEM_SECURITY_ID
+            ? security.activate(context)
+            : f.id === SYSTEM_AGENTS_ID
+              ? agents.activate(context)
+              : undefined,
+    },
+  });
+  await kernel.start();
+  const installed = await kernel.install(archives);
+  for (const f of installed) await kernel.enable(f.id);
+  await kernel.activate("client");
+  return {
+    kernel,
+    slots,
+    bus: commands.bus,
+    security,
+    agents: agents.agents,
+    dialogs,
+    notifications,
+    errors,
+  };
+}
+
+/** Wait until `check` holds (polled), or fail after a while. */
+export async function until(check: () => boolean, what = "the condition"): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+/** The events of a session of these types. */
+export function eventsOf<T extends AgentEvent["type"]>(
+  session: AgentSession,
+  type: T,
+): Extract<AgentEvent, { type: T }>[] {
+  return session.events().filter((e): e is Extract<AgentEvent, { type: T }> => e.type === type);
+}
+
+/** The last assistant text of a session. */
+export function lastReply(session: AgentSession): string | undefined {
+  return eventsOf(session, "assistant").at(-1)?.text;
+}
