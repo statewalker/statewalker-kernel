@@ -1,6 +1,7 @@
 // The shell's boot: the kernel with its core fragments (system.profile, the user's profile in
-// localStorage; system.commands, its bus gated by system.security; system.security; system.agents,
-// agent sessions the user may turn off, notes working the same without them; system.workbench, its chrome running commands on system.commands'
+// localStorage; system.commands, gated by system.security (peers' and agents' capabilities);
+// system.security; system.agents, agent sessions the user may turn off, notes working the same
+// without them; system.workbench, its chrome running commands on system.commands'
 // bus and keeping its layouts per device mode in the profile; system.a2ui; system.appearance;
 // system.host with the browser's host services as defaults; system.settings, every fragment's
 // settings in one view, the values in the profile; system.fragments, the fragment manager), the client API (commands, dialogs,
@@ -51,6 +52,8 @@ import {
 } from "@statewalker/system.appearance";
 import {
   type CommandBus,
+  type CommandEndpoints,
+  createCommandEndpoints,
   createSystemCommands,
   SYSTEM_COMMANDS_ID,
   systemCommandsArchive,
@@ -144,8 +147,6 @@ export interface Platform {
   readonly l10n: L10n;
   /** system.fragments: the app's fragments installed with the user's consent, and their lifecycle. */
   readonly fragments: FragmentManager;
-  /** system.security: the policy agents' calls go through (and the gate of the bus). */
-  readonly security: SystemSecurity;
   /**
    * system.agents, the one core fragment the user may turn off (in the Fragments view): notes
    * works the same without it (statewalker-root#271).
@@ -157,6 +158,16 @@ export interface Platform {
   readonly application: ApplicationDefinition;
   /** Whether this run started from a fresh profile (and installed the baseline). */
   readonly firstRun: boolean;
+  /**
+   * system.security: the capabilities of principals other than the user (peers, agents) and the
+   * user's policy; the gate of the bus. Its key lives in this page only, for now.
+   */
+  readonly security: Pick<SystemSecurity, "issue" | "revoke" | "policy" | "setPolicy" | "mayCall">;
+  /**
+   * The HTTP and MCP endpoints of the bus (statewalker-root#260): the index, `http`-exposed
+   * commands and MCP, as the host relays them to this page (src/endpoints.ts).
+   */
+  readonly endpoints: CommandEndpoints;
   /** The kernel's lifecycle slots, for tests and the console. */
   readonly slots: {
     readonly installed: typeof installedFragmentsSlot;
@@ -473,9 +484,9 @@ export async function boot({
   const appearance = createSystemAppearance({ brand: definition.brand });
   // One slot bus for the kernel and system.security, whose approvals system.agents follows.
   const slots = new Slots();
-  // system.security gates the bus: the user's own calls pass unchecked; agents' go through the
-  // policy, an Ask waiting for the user (attended).
-  const security = createSystemSecurity({ slots, attended: true });
+  // Peers and agents call through the gate: their capabilities, the user's policy. Nobody answers
+  // approvals in this shell yet, so a call the policy asks about is refused.
+  const security = createSystemSecurity({ slots, attended: false });
   const commands = createSystemCommands({ gate: security.gate });
   // The interface language: the browser's at start, switched live by the user.
   const l10n = createSystemL10n({ ...(locale ? { locale } : {}) });
@@ -658,6 +669,19 @@ export async function boot({
   await kernel.activate("client");
   await kernel.activate("agent");
   activateWhenResolved(kernel);
+  const endpoints = createCommandEndpoints({
+    bus: commands.bus,
+    mayCall: security.mayCall,
+    // The index lists the enabled fragments (filtered to those the caller may call).
+    fragments: () =>
+      [...kernel.slots.getSnapshot(enabledFragmentsSlot).values()].map(({ manifest }) => ({
+        id: manifest.id,
+        version: manifest.version,
+        ...(manifest.name !== undefined ? { name: manifest.name } : {}),
+        ...(manifest.description !== undefined ? { description: manifest.description } : {}),
+      })),
+    server: { name: definition.id, version: platform.version },
+  });
   return {
     kernel,
     commands: commands.bus,
@@ -671,9 +695,16 @@ export async function boot({
     settings: settings.settings,
     l10n: l10n.l10n,
     fragments,
-    security,
     agents: agents.agents,
     ...(tasks ? { tasks } : {}),
+    security: {
+      issue: security.issue,
+      revoke: security.revoke,
+      policy: security.policy,
+      setPolicy: security.setPolicy,
+      mayCall: security.mayCall,
+    },
+    endpoints,
     application: definition,
     firstRun,
     slots: {

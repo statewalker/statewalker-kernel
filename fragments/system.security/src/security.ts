@@ -61,6 +61,12 @@ export interface SystemSecurity {
   answer(id: string, answer: Answer): boolean;
   /** The gate system.commands calls for every call from a caller other than the user. */
   readonly gate: CallGate;
+  /**
+   * Whether a call of `command` presenting `capability` would pass the gate short of asking the
+   * user (a verdict of Ask counts as passing; Block does not). Never asks: for the lists a
+   * principal is shown (the fragment index, MCP `tools/list`), never to let a call through.
+   */
+  mayCall(capability: string, command: CallRequest["command"]): boolean;
   /** Activate the client aspect: follow the `capabilities` point. Returns the cleanup. */
   activate(context: ActivationContext): () => void;
 }
@@ -173,11 +179,16 @@ export function createSystemSecurity(options: SystemSecurityOptions = {}): Syste
     });
   }
 
-  async function gate({ command, caller, input }: CallRequest): Promise<void> {
+  /**
+   * The gate's checks short of asking the user, in its order: active, a verified capability not
+   * revoked, a command exposed to the principal's kind, a grant of its permission, and the
+   * policy's verdict (Block refuses). Throws the refusal; returns what the call needs next.
+   */
+  function check(command: CallRequest["command"], capability: string) {
     if (!active) throw new SecurityRefusal(`refused ${command.id}: system.security is not active`);
     let verified: ReturnType<Issuer["verify"]>;
     try {
-      verified = issuer.verify(caller.capability);
+      verified = issuer.verify(capability);
     } catch {
       throw new SecurityRefusal(`refused ${command.id}: not a capability system code issued`);
     }
@@ -211,9 +222,14 @@ export function createSystemSecurity(options: SystemSecurityOptions = {}): Syste
     const decision = decide(policy, command.id, action, {
       alwaysAsk: command.exposures.agent?.ask === "always",
     });
-    if (decision.verdict === "allow") return;
     if (decision.verdict === "block")
       throw new SecurityRefusal(`refused ${command.id}: ${decision.reason}`);
+    return { verified, principal, permission, action, decision };
+  }
+
+  async function gate({ command, caller, input }: CallRequest): Promise<void> {
+    const { verified, principal, permission, action, decision } = check(command, caller.capability);
+    if (decision.verdict === "allow") return;
     if (!attended || verified.claims.unattended)
       throw new SecurityRefusal(
         `refused ${command.id}: ${decision.reason} asks, and nobody attends to answer`,
@@ -267,6 +283,14 @@ export function createSystemSecurity(options: SystemSecurityOptions = {}): Syste
       policy = next;
     },
     gate,
+    mayCall(capability, command) {
+      try {
+        check(command, capability);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     activate(context) {
       active = true;
       const stop = context.extensions.observe(CAPABILITIES_POINT, follow);

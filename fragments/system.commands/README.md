@@ -33,6 +33,10 @@ import {
 | `harnessTools(commands, { locale })`, `mcpTools(commands, { locale, fragment })` | The projections, recomputed from `bus.list()`. |
 | `toolNames(commands)`, `toolByName(commands, name, exposure)`, `toolPermission(id)`, `defaultHttpPath(command)` | Provider-safe names, their reverse map, `tools.use:<id>`, the HTTP path `mcp` implies. |
 | `labelsOf(entry, locale)`, `closedSchema(schema)` | A command's localized title and description; the profile's closed input schema. |
+| `createCommandEndpoints({ bus, mayCall?, fragments?, locale?, server? })` → `{ answer(request) }` | The HTTP and MCP endpoints of the bus: the fragment index, `http`-exposed commands, MCP (statewalker-root#260). |
+| `endpointRoute(pathname, method, httpPaths)`, `ownPath(pathname, peerId)` | Which endpoint a request names (the host's own documents or the shell's); a `/peers/<self>/…` path read as the plain one. |
+| `commandCatalogue(fragment, extensions)`, `catalogueHttpPaths(catalogue)` | A fragment's OpenAPI catalogue from its aspect file (its archive's `openapi.json`); the paths of its `http`-exposed commands. |
+| `relayedRequest`, `requestOf`, `relayedResponse`, `responseOf` | A request and its answer as plain data, for a host relaying them to the shell. |
 | `commandSchema`, `keybindingSchema` | The two points' schemas (JSON Schema 2020-12). |
 | `CommandEntry`, `CommandData`, `CommandOperation`, `Exposures`, `Label`, `Keybinding`, `HarnessToolDocument`, `McpTool`, `ToolExposure` | The types. |
 
@@ -174,6 +178,22 @@ These follow ADR `2026-11-23-commands-tasks-and-jobs` in statewalker-root (state
 `mcpTools` gives MCP `tools/list` entries (`name`, `title`, `description`, `inputSchema`, `outputSchema` when declared, and the harness's annotations when the command also has an agent action), for every fragment or for one (`/fragments/{id}/.well-known/mcp`).
 
 Names follow the harness's rule: `<fragment-id>__<command-id>` with every character outside `[A-Za-z0-9_-]` turned into `_`, cut to 55 characters plus `_` and an FNV-1a hash when over 64. Exposed commands whose names coincide all take the hashed form, so no name depends on the order commands arrived in; `toolByName(commands, name, "agent" | "mcp")` maps a name back, only to a command with that exposure, so a call through one projection never reaches a command exposed only to the other. Titles and descriptions come from the label of the locale asked for, then of its language, then from the operation's `summary` and `description`.
+
+### Endpoints
+
+ADRs `2026-11-21-route-table-and-discovery` and `2026-11-21-commands-exposures-and-agents` (statewalker-root) fix the addresses, each also under `/peers/<self>/`:
+
+| Request | Answered by | What |
+| --- | --- | --- |
+| `GET /.well-known/host.json` | the host | its runtime, version, bindings and limits |
+| `GET /fragments/{id}/.well-known/openapi.json` | the host | the catalogue in the fragment's archive (`commandCatalogue` at build), no DO woken |
+| `GET /fragments/.well-known/index.json` | the shell | the enabled fragments the caller may call a command of, with their `openapi` and `mcp` addresses |
+| `POST /fragments/{id}/<http path>` | the shell | an `http`-exposed command (`mcp` implies `http` at `/commands/<command-id>`): the JSON body is its input, its output the answer |
+| `POST /fragments/{id}/.well-known/mcp`, `POST /.well-known/mcp` | the shell | MCP over HTTP (JSON-RPC, JSON answers, no sessions or streams): `initialize`, `ping`, `tools/list`, `tools/call`, for one fragment or all |
+
+`endpointRoute` tells them apart: a host answers `host` and `openapi` itself and hands the rest to the shell, which holds the bus, through `createCommandEndpoints(...).answer(request)`. Every caller of the shell's endpoints is gated: its capability is `Authorization: Bearer <token>` (none: 401), and each call goes through the bus as `{ caller: { capability } }`, so the gate decides (system.security lets a peer reach only `http`-exposed commands). The index and `tools/list` show what `mayCall(capability, entry)` allows (system.security's); without it they show nothing.
+
+A failed HTTP call answers `{ code, message, data? }`: a declared error at its own status with its own code, otherwise the call's kind (`invalid-input` 400, `forbidden` 403, `unknown-command` 404, `no-handler` and `unavailable` 503, the rest 500). Through MCP, a tool that is not `mcp`-exposed (or not the fragment's, at a fragment's endpoint) is a JSON-RPC error `-32602`; a refused or failed call is a result with `isError: true` and that body as its text; a successful one has the output as text and, for an object, as `structuredContent`.
 
 ### The `keybindings` point
 
