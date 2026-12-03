@@ -1,5 +1,6 @@
 // The shell's boot: the kernel with its core fragments (system.profile, the user's profile in
-// localStorage; system.commands; system.workbench, its chrome running commands on system.commands'
+// localStorage; system.commands, its bus gated by system.security; system.security; system.agents,
+// agent sessions the user may turn off, notes working the same without them; system.workbench, its chrome running commands on system.commands'
 // bus and keeping its layouts per device mode in the profile; system.a2ui; system.appearance;
 // system.host with the browser's host services as defaults; system.settings, every fragment's
 // settings in one view, the values in the profile; system.fragments, the fragment manager), the client API (commands, dialogs,
@@ -27,6 +28,7 @@ import {
   resolvedFragmentsSlot,
 } from "@statewalker/kernel.core";
 import { createBrowserHostServices } from "@statewalker/platform.browser";
+import { Slots } from "@statewalker/shared-slots";
 import {
   type A2ui,
   createSystemA2ui,
@@ -34,6 +36,12 @@ import {
   SYSTEM_A2UI_ID,
   systemA2uiArchive,
 } from "@statewalker/system.a2ui";
+import {
+  type Agents,
+  createSystemAgents,
+  SYSTEM_AGENTS_ID,
+  systemAgentsArchive,
+} from "@statewalker/system.agents";
 import {
   type Appearance,
   type BrandData,
@@ -76,6 +84,12 @@ import {
   systemProfileArchive,
   type Vault,
 } from "@statewalker/system.profile";
+import {
+  createSystemSecurity,
+  SYSTEM_SECURITY_ID,
+  type SystemSecurity,
+  systemSecurityArchive,
+} from "@statewalker/system.security";
 import {
   createSystemSettings,
   type Settings,
@@ -130,6 +144,13 @@ export interface Platform {
   readonly l10n: L10n;
   /** system.fragments: the app's fragments installed with the user's consent, and their lifecycle. */
   readonly fragments: FragmentManager;
+  /** system.security: the policy agents' calls go through (and the gate of the bus). */
+  readonly security: SystemSecurity;
+  /**
+   * system.agents, the one core fragment the user may turn off (in the Fragments view): notes
+   * works the same without it (statewalker-root#271).
+   */
+  readonly agents: Agents;
   /** system.tasks, where server halves run: `rehome()` once a fragment's route changes. */
   readonly tasks?: SystemTasks;
   /** The application definition this shell runs (application.json). */
@@ -293,15 +314,16 @@ async function activateClient(
 function activateWhenResolved(kernel: Kernel): () => void {
   let known = new Set(kernel.slots.getSnapshot(resolvedFragmentsSlot).keys());
   return kernel.slots.observe(resolvedFragmentsSlot, (resolved) => {
-    const fresh = [...resolved.values()].filter(
-      (f) => !known.has(f.id) && f.manifest.aspects.client,
-    );
+    const fresh = [...resolved.values()].filter((f) => !known.has(f.id));
     known = new Set(resolved.keys());
     for (const fragment of fresh) {
-      // Queued after the operation that resolved it; a fragment gone by then is refused, harmlessly.
-      kernel.activate("client", fragment.id).catch((error: unknown) => {
-        console.warn(`[shell] ${fragment.id} (client) not activated:`, error);
-      });
+      for (const aspect of ["client", "agent"] as const) {
+        if (!fragment.manifest.aspects[aspect]) continue;
+        // Queued after the operation that resolved it; a fragment gone by then is refused, harmlessly.
+        kernel.activate(aspect, fragment.id).catch((error: unknown) => {
+          console.warn(`[shell] ${fragment.id} (${aspect}) not activated:`, error);
+        });
+      }
     }
   });
 }
@@ -449,7 +471,12 @@ export async function boot({
   await system.vault.load();
   const userProfile = profile ?? system.store;
   const appearance = createSystemAppearance({ brand: definition.brand });
-  const commands = createSystemCommands();
+  // One slot bus for the kernel and system.security, whose approvals system.agents follows.
+  const slots = new Slots();
+  // system.security gates the bus: the user's own calls pass unchecked; agents' go through the
+  // policy, an Ask waiting for the user (attended).
+  const security = createSystemSecurity({ slots, attended: true });
+  const commands = createSystemCommands({ gate: security.gate });
   // The interface language: the browser's at start, switched live by the user.
   const l10n = createSystemL10n({ ...(locale ? { locale } : {}) });
   const workbench = createSystemWorkbench({
@@ -461,6 +488,16 @@ export async function boot({
     mode: deviceModeOf(window.innerWidth),
     profile: userProfile,
     layouts: applicationLayouts(definition),
+    describe: (view) => agents.describeView(view),
+  });
+  // Agent sessions (the fake model), approvals raised over any view; the user may turn it off.
+  const agents = createSystemAgents({
+    commands: commands.bus,
+    security,
+    slots,
+    dialogs: workbench.workbench.dialogs,
+    notifications: workbench.workbench.notifications,
+    ...(locale ? { locale } : {}),
   });
   // Agents' surfaces ask before an event runs a command; until system.security answers, nothing
   // is approved (fail-closed).
@@ -501,9 +538,12 @@ export async function boot({
   const appPoints = createAppPoints();
   const kernel = createKernel({
     platform: { version: platform.version, bindings: [...(bindings ?? [])] },
+    slots,
     core: [
       systemProfileArchive,
       systemCommandsArchive,
+      systemSecurityArchive,
+      systemAgentsArchive,
       systemWorkbenchArchive,
       systemA2uiArchive,
       systemAppearanceArchive,
@@ -548,6 +588,8 @@ export async function boot({
       client: (fragment, context) => {
         if (fragment.id === SYSTEM_PROFILE_ID) return system.activate(context);
         if (fragment.id === SYSTEM_COMMANDS_ID) return commands.activate(context);
+        if (fragment.id === SYSTEM_SECURITY_ID) return security.activate(context);
+        if (fragment.id === SYSTEM_AGENTS_ID) return agents.activate(context);
         if (fragment.id === SYSTEM_WORKBENCH_ID) return workbench.activate(context);
         if (fragment.id === SYSTEM_A2UI_ID) return a2ui.activate(context);
         if (fragment.id === SYSTEM_APPEARANCE_ID) return appearance.activate(context);
@@ -559,6 +601,8 @@ export async function boot({
         if (fragment.id === SYSTEM_TASKS_ID && tasks) return tasks.activate(context);
         return activateClient(base, fragment, context, appPoints, serverHalf);
       },
+      agent: (fragment, context) =>
+        fragment.id === SYSTEM_AGENTS_ID ? agents.activateAgent(context) : undefined,
     },
   });
   installClient({
@@ -568,6 +612,7 @@ export async function boot({
     host: host.services,
     settings: settings.settings,
     l10n: l10n.l10n,
+    agents: agents.agents,
     ...(servers ? { servers } : {}),
     points: appPoints.points,
   });
@@ -611,6 +656,7 @@ export async function boot({
   const firstRun = await installFragments(kernel, userProfile, base, definition);
   started?.(kernel, { secrets: system.secrets });
   await kernel.activate("client");
+  await kernel.activate("agent");
   activateWhenResolved(kernel);
   return {
     kernel,
@@ -625,6 +671,8 @@ export async function boot({
     settings: settings.settings,
     l10n: l10n.l10n,
     fragments,
+    security,
+    agents: agents.agents,
     ...(tasks ? { tasks } : {}),
     application: definition,
     firstRun,

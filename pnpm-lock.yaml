@@ -420,9 +420,15 @@ importers:
       '@statewalker/platform.browser':
         specifier: workspace:^
         version: link:../../packages/platform.browser
+      '@statewalker/shared-slots':
+        specifier: 'catalog:'
+        version: 0.2.6
       '@statewalker/system.a2ui':
         specifier: workspace:^
         version: link:../../fragments/system.a2ui
+      '@statewalker/system.agents':
+        specifier: workspace:^
+        version: link:../../fragments/system.agents
       '@statewalker/system.appearance':
         specifier: workspace:^
         version: link:../../fragments/system.appearance
@@ -441,6 +447,9 @@ importers:
       '@statewalker/system.profile':
         specifier: workspace:^
         version: link:../../fragments/system.profile
+      '@statewalker/system.security':
+        specifier: workspace:^
+        version: link:../../fragments/system.security
       '@statewalker/system.settings':
         specifier: workspace:^
         version: link:../../fragments/system.settings

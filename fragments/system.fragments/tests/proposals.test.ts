@@ -100,7 +100,14 @@ async function platform() {
   return { kernel, slots, security, bus: commands.bus, manager, agent, opened };
 }
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+/** Wait until `check` holds (polled), or fail after a while. */
+async function until(check: () => boolean, what = "the condition"): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
 const installed = (kernel: { slots: Slots }) =>
   kernel.slots.getSnapshot(enabledFragmentsSlot).has(PLANNER);
 
@@ -120,13 +127,13 @@ describe("propose-install", () => {
       { id: PLANNER, reason: "to plan your day" },
       { caller: { capability: agent } },
     );
-    await tick();
+    await until(() => slots.getSnapshot(approvalsSlot).size > 0, "the approval");
     const [approval] = slots.getSnapshot(approvalsSlot).values();
     expect(approval).toMatchObject({ command: PROPOSE_INSTALL_COMMAND, action: "admin" });
     expect(manager.proposals()).toEqual([]);
 
     security.answer(approval?.id as string, "allow");
-    await tick();
+    await until(() => manager.proposals().length > 0, "the proposal");
     // Allowed: the proposal is a consent summary in the manager view, opened for the user.
     const [proposal] = manager.proposals();
     expect(proposal).toMatchObject({
@@ -152,9 +159,9 @@ describe("propose-install", () => {
       { id: PLANNER },
       { caller: { capability: agent } },
     );
-    await tick();
+    await until(() => slots.getSnapshot(approvalsSlot).size > 0, "the approval");
     security.answer([...slots.getSnapshot(approvalsSlot).keys()][0] as string, "allow");
-    await tick();
+    await until(() => manager.proposals().length > 0, "the proposal");
     manager.declineProposal(manager.proposals()[0]?.id as number);
     await expect(call).resolves.toEqual({ outcome: "declined" });
     expect(installed(kernel)).toBe(false);
@@ -167,7 +174,7 @@ describe("propose-install", () => {
       { id: PLANNER },
       { caller: { capability: agent } },
     );
-    await tick();
+    await until(() => slots.getSnapshot(approvalsSlot).size > 0, "the approval");
     security.answer([...slots.getSnapshot(approvalsSlot).keys()][0] as string, "deny");
     await expect(call).rejects.toMatchObject({ kind: "forbidden" });
     expect(manager.proposals()).toEqual([]);
@@ -188,7 +195,7 @@ describe("propose-install", () => {
     manager.observe(() => changes++);
     const before = changes;
     const outcome = manager.propose(PLANNER);
-    await tick();
+    await until(() => manager.proposals().length > 0, "the proposal");
     expect(changes).toBe(before + 1);
     manager.declineProposal(manager.proposals()[0]?.id as number);
     await expect(outcome).resolves.toBe("declined");

@@ -115,7 +115,7 @@ A refusal is a `SecurityRefusal`, and the bus rejects the call `forbidden` with 
 
 ### The policy
 
-`Policy` is `{ actions?: { read?, write?, admin? }, tools?: { [<fragment-id>/<command-id>]: verdict } }`, each verdict `allow`, `ask` or `block`. A command's action kind is its `agent` exposure's; a command without one counts as `admin`. Of the verdicts that apply to a call (its tool's, its action kind's), the strictest wins; a call none applies to asks. The policy lives in memory until `system.profile` stores it.
+`Policy` is `{ actions?: { read?, write?, admin? }, tools?: { [<fragment-id>/<command-id>]: verdict } }`, each verdict `allow`, `ask` or `block`. A command's action kind is its `agent` exposure's; a command without one counts as `admin`. Of the verdicts that apply to a call (its tool's, its action kind's), the strictest wins; a call none applies to asks. A command whose `agent` exposure says `ask: "always"` is never allowed without the user: an Allow becomes an Ask (reason "<tool> always asks"), a Block stays a Block, and where nobody attends it is refused (`decide(policy, tool, action, { alwaysAsk })`). The policy lives in memory until `system.profile` stores it.
 
 ### The `capabilities` point
 
@@ -145,6 +145,7 @@ An extension's data is `{ principals, permissions, description? }`: a standing g
 | Exposures bound principals | Agents reach only `agent`-exposed commands, peers only `http`-exposed ones, whatever they are granted. | `gate.test.ts` "exposures" |
 | The user's policy decides | Block refuses; the strictest applying verdict wins; unmatched asks. | `policy.test.ts` "Block", "Ask" |
 | Ask never auto-allows | Ask suspends until `answer`; headless and unattended capabilities are refused at once; deactivation refuses the waiting calls. | `policy.test.ts` "Ask" |
+| Some commands always ask | An `agent` exposure's `ask: "always"` turns the policy's Allow into an Ask. | `policy.test.ts` "a command that always asks" |
 | Revocation | Revoked tokens and tokens narrowed from them are refused, also when revoked while waiting on an approval; revocation never evaluates the holder's Datalog. | `gate.test.ts` "revocation", "revoking an issued capability", "revoking a token whose holder's Datalog exceeds the evaluation limits"; `policy.test.ts` "an approved call" |
 | Fail-closed wiring | A bus without a gate refuses every principal's call; an inactive system.security refuses too. | system.commands `bus.test.ts` "callers other than the user"; `fragment.test.ts` |
 | What was approved is what runs | The bus clones the input before the gate and runs that clone; the approval request publishes a separate deep-frozen copy. | system.commands `bus.test.ts` "a gated call's input"; `policy.test.ts` "an approval request's input" |

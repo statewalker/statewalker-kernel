@@ -2,7 +2,7 @@
 
 ## What it is
 
-The core fragment that runs agent sessions. A session's tools are the commands fragments expose to agents (the `agent` exposure on system.commands' `commands` point), projected as harness tools; each turn runs on the session's model, a fake one by default; every tool call goes through system.security's gate with a capability issued to the session, under the user's Allow/Ask/Block policy. It streams each session's events, offers mode switching, and raises every approval the gate waits on as the workbench's dialog and notification at once, wherever the user is. It opens the `agent-plugins`, `tools` and `agent-context` points in its client aspect. It is the one core fragment that can be disabled (the platform then runs without agents), and a private workspace package, `@statewalker/system.agents`, with no React, no DOM and no Node built-ins.
+The core fragment that runs agent sessions. A session's tools are the commands fragments expose to agents (the `agent` exposure on system.commands' `commands` point), projected as harness tools; each turn runs on the session's model, a fake one by default; every tool call goes through system.security's gate with a capability issued to the session, under the user's Allow/Ask/Block policy. It streams each session's events, offers mode switching, and raises every approval the gate waits on as the workbench's dialog and notification at once, wherever the user is. It opens the `agent-context` point in its client aspect and the `agent-plugins` and `tools` points in its agent aspect: fragments' agent plugins (instructions, skills, agents) join every session while their fragment is there, and views describe themselves to an agent only when it asks (`system.workbench/get-context`). It is the one core fragment that can be disabled (the platform then runs without agents), and a private workspace package, `@statewalker/system.agents`, with no React, no DOM and no Node built-ins.
 
 ## Why it exists
 
@@ -21,12 +21,14 @@ import {
 
 | Export | Provides |
 | --- | --- |
-| `systemAgentsArchive`, `SYSTEM_AGENTS_ID`, `AGENT_PLUGINS_POINT`, `TOOLS_POINT`, `AGENT_CONTEXT_POINT` | The fragment's files (`fragment.jsonc`, `fragment.client.jsonc`), for `createKernel({ core })`. |
-| `createSystemAgents({ commands, security, slots, model?, dialogs?, notifications?, locale? })` → `{ agents, activate }` | The fragment's code, held by the host: the bus, system.security (it issues the sessions' capabilities), the kernel's slot bus (where system.security publishes its approvals), the model of new sessions (`createFakeModel()` by default), and the workbench's dialogs and notifications (approvals are raised there). |
-| `Agents` | `modes`, `start({ model?, mode? })`, `sessions()`, `session(id)`, `observe(listener)`. `start` throws while the fragment is inactive. |
-| `AgentSession` | `id`, `model`, `mode()`, `setMode(mode)`, `tools()`, `events()`, `observe(listener)`, `busy()`, `send(text)` (resolves once the turn ends), `close()`. |
+| `systemAgentsArchive`, `SYSTEM_AGENTS_ID`, `AGENT_PLUGINS_POINT`, `TOOLS_POINT`, `AGENT_CONTEXT_POINT` | The fragment's files (`fragment.jsonc`, `fragment.client.jsonc`, `fragment.agent.jsonc`), for `createKernel({ core })`. |
+| `createSystemAgents({ commands, security, slots, model?, dialogs?, notifications?, locale? })` → `{ agents, activate, activateAgent, describeView }` | The fragment's code, held by the host: the bus, system.security (it issues the sessions' capabilities), the kernel's slot bus (where system.security publishes its approvals), the model of new sessions (`createFakeModel()` by default), and the workbench's dialogs and notifications (approvals are raised there). |
+| `activateAgent(context)`, `describeView(view)` | The agent aspect's activator body (follows `agent-plugins`); what `view` tells an agent (`{ description?, state? }`, undefined when nothing describes it or the fragment is inactive), for the workbench's `describe`. |
+| `Agents` | `modes`, `available()`, `plugins()`, `start({ model?, mode? })`, `sessions()`, `session(id)`, `observe(listener)`. `start` throws while the fragment is inactive; `available()` says whether it is. |
+| `AgentSession` | `id`, `model`, `mode()`, `setMode(mode)`, `tools()`, `plugins()`, `events()`, `observe(listener)`, `busy()`, `send(text)` (resolves once the turn ends), `close()`. |
 | `AgentEvent`, `AgentMode`, `AgentTool`, `AGENT_MODES` | The events of a session, its modes (`default`, `read-only`) and the tools it offers. |
 | `AgentModel`, `ModelRequest`, `ModelStep`, `ModelMessage`, `ModelTool`, `ModelToolCall`, `createFakeModel()` | The model a session runs on, and the fake one. |
+| `AgentPlugin`, `AgentSkill`, `AgentDefinition`, `ViewDescription`, `pluginOf`, `describeView(extensions, view)` | The plugins as sessions see them; a view's description. |
 | `showApprovals({ slots, security, dialogs?, notifications? })`, `Requests`, `inputText(input)` | The approvals UI on its own (what `activate` runs). |
 
 ## Examples
@@ -52,8 +54,12 @@ const kernel = createKernel({
   activators: {
     client: (fragment, context) =>
       fragment.id === SYSTEM_AGENTS_ID ? agents.activate(context) : /* … */ undefined,
+    agent: (fragment, context) =>
+      fragment.id === SYSTEM_AGENTS_ID ? agents.activateAgent(context) : undefined,
   },
 });
+// The workbench's get-context reads views' descriptions through system.agents, on request only:
+// createSystemWorkbench({ /* … */ describe: (view) => agents.describeView(view) })
 installClient({ commands: commands.bus, agents: agents.agents /* , … */ });
 ```
 
@@ -106,15 +112,20 @@ Every host runs it by default, with no account and no network. It is determinist
 - `call <tool> [<json>]` calls `<tool>` (its identity or its provider-safe name) with the JSON input (`{}` by default); a tool it was not offered is called under the name given, so the session refuses it. Input that is not JSON is answered with text.
 - After a tool result: `<tool identity>: <result JSON>`, or `<tool> failed: <message>`.
 - `tools`: `Tools: ` and the identities of the tools offered.
+- `plugins`: `Plugins: ` and the identities of the agent plugins given, or `none`.
 - Anything else: `You said: <text>`.
 
-A real model implements `AgentModel` (`next({ messages, tools, signal })` → `{ text?, toolCalls? }`) and is given to `createSystemAgents({ model })` or `start({ model })`.
+A real model implements `AgentModel` (`next({ messages, tools, plugins?, signal })` → `{ text?, toolCalls? }`; `plugins` are the agent plugins of the moment, whose instructions and skills it gives the model as it sees fit) and is given to `createSystemAgents({ model })` or `start({ model })`.
 
 ### The points
 
-- **`agent-plugins`**: `{ name, description? }`, an agent plugin a fragment carries (skills, tools, agents). Declared here; their loading comes with statewalker-root#271.
-- **`tools`**: `{ name, description? }`, reserved for agent plugins' own tools beside the commands (statewalker-root#271). Today a session's tools are the agent-exposed commands alone.
-- **`agent-context`**: `{ view, description? }`, what a view tells an agent about itself when the agent asks (`system.workbench/get-context`, statewalker-root#271).
+- **`agent-plugins`** (agent aspect): `{ name, description?, instructions?, skills?: [{ name, description?, instructions }], agents?: [{ name, description?, instructions?, mode? }] }`, closed. A fragment carries a plugin in its own `fragment.agent.jsonc` (its `fragment.jsonc` lists the `agent` aspect); it is live while the fragment is resolved and system.agents' agent aspect is active, so it joins every session when the fragment is installed or enabled and leaves when it is disabled or removed (statewalker-root#271). `plugins()` gives them as `AgentPlugin` (`id` is `<fragment-id>/<name>`), and every model step gets them (`ModelRequest.plugins`). Plugins are data: nothing a plugin declares runs code or widens a session's tools, which stay the agent-exposed commands under the gate. The consent screen lists a fragment's plugins before it is installed (system.fragments).
+- **`tools`** (agent aspect): `{ name, description? }`, reserved for plugins' own tools beside the commands. Nobody reads it yet: a tool that is not a command would need a gate of its own first.
+- **`agent-context`** (client aspect, beside the views): `{ view, description? }` plus an optional reference (a client module export called with `{ view }`, reporting the view's state). `describeView(view)` answers from the first contribution of the view's own fragment naming it (a fragment cannot describe another's view), and only when called: system.workbench's `get-context`, the read tool agents call, is its one caller. Nothing about the workbench is pushed into a session.
+
+### Turning it off
+
+system.agents is the one core fragment the kernel lets the user disable (system.fragments' view lists it under "Platform"), and the kernel keeps it disabled across restarts. Disabled, its aspects deactivate: sessions are closed and their capabilities revoked, approvals it raised are dismissed, plugins leave, `available()` is false and `start` throws, `describeView` answers nothing, and `get-context` lists no view. Everything else works without it (apps/notes and the assistant's other views have tests for it).
 
 ### Correspondence with the harness (statewalker-ai)
 
@@ -130,6 +141,7 @@ The harness packages (`ai-sessions`, `ai-definitions`, `ai-access`) are not on n
 | The user's policy decides | Every call carries the session's capability, so it goes through system.security's gate: Block refuses, Ask suspends. | `sessions.test.ts` "the user's policy"; the assistant's e2e |
 | Least authority per step | The capability grants only the tools offered at that step, and is revoked after it. | `sessions.test.ts` "each step's capability grants only the tools offered then" |
 | An approval is never missed | It is raised as a dialog and a notification at once; dismissing one keeps the other; dismissing both denies it. | `approvals.test.ts` |
+| Plugins and context add no authority | A plugin is data given to the model; the tools stay the agent-exposed commands. A view's state is read only through `get-context`, a read tool under the policy. | `plugins.test.ts`, `context.test.ts` "runs no view code and sends nothing to the model unless asked" |
 | No authority left behind | Closing a session or deactivating the fragment revokes its capability and refuses its waiting calls. | `sessions.test.ts` "a capability lives for one turn", "the fragment's lifecycle" |
 
 **Not covered yet:** agents never get secret values (statewalker-root#272 puts the model's key behind a proxy; no tool here reads secrets); the policy and the sessions live in memory; sessions run in the page, so a reload ends them; tool outputs are given to the model as they come, unredacted.
