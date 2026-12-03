@@ -5,9 +5,11 @@
 // job log, the output as the reply). The subscription outlives a deactivation, so tasks wait for
 // the fragment's return, and leaves with the fragment's removal.
 //
-// Tasks carry their publisher: `user` for the user and system code, `capability:<c>` for a caller
-// that went through the gate. A task a gated caller published runs only if the gate lets that
-// caller run the command, as a direct call would be decided.
+// Tasks carry their publisher: `user` for the user and system code, `capability:<id>` for a caller
+// that went through the gate, where `<id>` is a SHA-256 digest of its capability. The capability
+// itself (a bearer token) never reaches the queue's storage: it is held in memory, by its id, and a
+// task whose capability this host does not hold is refused. A task a gated caller published runs
+// only if the gate lets that caller run the command, as a direct call would be decided.
 import {
   type ActivationContext,
   type AspectCleanup,
@@ -60,16 +62,10 @@ const CORRELATION = /^[^\s]{1,128}$/;
 
 const isUser = (caller: Caller) => "kind" in caller && caller.kind === "user";
 
-/** The principal a caller publishes and reads as. */
-function principalOf(caller: Caller): string {
-  return isUser(caller) ? USER : `${CAPABILITY}${(caller as { capability: string }).capability}`;
-}
-
-/** The caller a task runs for, from its publisher; undefined for one system.tasks did not stamp. */
-function callerOf(sender: string): Caller | undefined {
-  if (sender === USER) return { kind: "user" };
-  if (sender.startsWith(CAPABILITY)) return { capability: sender.slice(CAPABILITY.length) };
-  return undefined;
+/** A capability's id: the hex SHA-256 of the token, stable and not reversible. */
+async function capabilityId(capability: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(capability));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export interface SystemTasksOptions {
@@ -179,6 +175,32 @@ export function createSystemTasks(options: SystemTasksOptions): SystemTasks {
   // The running tasks of this host: a cancel makes each one's runner renew at once, so the
   // queue's "cancelled" reaches its handler without waiting for the next renew.
   const running = new Map<string, () => void>();
+  // The installed fragments as last seen, kept across activations: a removal while the client
+  // aspect is inactive is seen at the next activation. Undefined before the first one.
+  let installed: ReadonlySet<string> | undefined;
+  // The capabilities of the gated callers that published here, by id: the queue holds only the
+  // ids. In memory only, so a gated task outlives neither a reload nor a move to another page.
+  const capabilities = new Map<string, string>();
+
+  /** The principal a caller publishes and reads as; `hold` keeps its capability for its tasks. */
+  async function principalOf(caller: Caller, hold = false): Promise<string> {
+    if (isUser(caller)) return USER;
+    const capability = (caller as { capability: string }).capability;
+    const id = await capabilityId(capability);
+    if (hold) capabilities.set(id, capability);
+    return `${CAPABILITY}${id}`;
+  }
+
+  /**
+   * The caller a task runs for, from its publisher: undefined for one system.tasks did not stamp,
+   * `null` for a capability this host does not hold.
+   */
+  function callerOf(sender: string): Caller | undefined | null {
+    if (sender === USER) return { kind: "user" };
+    if (!sender.startsWith(CAPABILITY)) return undefined;
+    const capability = capabilities.get(sender.slice(CAPABILITY.length));
+    return capability === undefined ? null : { capability };
+  }
 
   async function cancelTask(task: string, by: string, admin: boolean): Promise<void> {
     await storeOfTask(task).cancel(P, task, by, { admin });
@@ -208,7 +230,16 @@ export function createSystemTasks(options: SystemTasksOptions): SystemTasks {
         const entry: CommandEntry | undefined = commands.get(id);
         if (!entry) throw new Error(`${id} is not live`);
         const caller = callerOf(lease.task.sender);
-        if (!caller) throw new Error(`a task from '${lease.task.sender}' runs no command`);
+        if (caller === undefined)
+          throw new Error(`a task from '${lease.task.sender}' runs no command`);
+        if (caller === null) {
+          // Published before a reload, on another page, or by older code (a raw token): final.
+          const refusal = new Error(
+            `forbidden: ${id}: the publisher's capability is not held on this host`,
+          );
+          await refuse(home, lease.task.id, lease.task.reply_to, lease.id, refusal);
+          throw refusal;
+        }
         const payload = lease.task.payload ?? {};
         if (!isUser(caller)) {
           try {
@@ -382,7 +413,7 @@ export function createSystemTasks(options: SystemTasksOptions): SystemTasks {
 
   const module: SystemTasksModule = {
     async publish({ subject, payload, wait }, context) {
-      const sender = principalOf(context.caller);
+      const sender = await principalOf(context.caller, true);
       const task = { subject, ...(payload !== undefined ? { payload } : {}) };
       // To the queue on the fragment's home (statewalker-root#410): never queued here instead.
       const home = homeOf(subjectFragment(subject));
@@ -440,7 +471,7 @@ export function createSystemTasks(options: SystemTasksOptions): SystemTasks {
     },
     async cancel({ task }, context) {
       // The user cancels any task; a gated caller only its own.
-      await cancelTask(task, principalOf(context.caller), isUser(context.caller));
+      await cancelTask(task, await principalOf(context.caller), isUser(context.caller));
       return { cancelled: true };
     },
     async jobs({ task }, context) {
@@ -449,7 +480,7 @@ export function createSystemTasks(options: SystemTasksOptions): SystemTasks {
       if (home !== store) for (const j of jobs) jobHomes.set(j.job, home);
       if (isUser(context.caller)) return { jobs };
       // A gated caller reads only the jobs of its own tasks: those its job reads would allow.
-      const reader = principalOf(context.caller);
+      const reader = await principalOf(context.caller);
       const own: TaskJob[] = [];
       for (const job of jobs) {
         try {
@@ -461,9 +492,9 @@ export function createSystemTasks(options: SystemTasksOptions): SystemTasks {
       }
       return { jobs: own };
     },
-    job({ job, after, wait_ms }, context) {
+    async job({ job, after, wait_ms }, context) {
       // The user reads any job (as its holder); a gated caller those of its own tasks.
-      const reader = isUser(context.caller) ? TASKS_PRINCIPAL : principalOf(context.caller);
+      const reader = isUser(context.caller) ? TASKS_PRINCIPAL : await principalOf(context.caller);
       return (jobHomes.get(job) ?? store).waitJob(P, job, reader, {
         ...(after !== undefined ? { after } : {}),
         wait_ms: Math.min(Math.max(Number(wait_ms ?? 0), 0), MAX_WAIT_MS),
@@ -477,15 +508,18 @@ export function createSystemTasks(options: SystemTasksOptions): SystemTasks {
     module,
     activate() {
       const stopCommands = commands.observe(sync);
-      let installed = new Set(slots.getSnapshot(installedFragmentsSlot).keys());
-      const stopInstalled = slots.observe(installedFragmentsSlot, (entries) => {
-        const now = new Set(entries.keys());
-        for (const id of installed) {
-          if (now.has(id)) continue;
-          removed(id).catch(onError);
-        }
+      const removals = (now: ReadonlySet<string>) => {
+        for (const id of installed ?? []) if (!now.has(id)) removed(id).catch(onError);
         installed = now;
-      });
+      };
+      // Fragments removed while this aspect was inactive: the set seen at the last activation
+      // still holds them, so they go now, as at a live removal. Only fragments this instance saw
+      // installed: the queue (the fragment DO's) may be shared with pages whose profiles hold
+      // fragments this one never installed, and their subscriptions are not this page's to end.
+      removals(new Set(slots.getSnapshot(installedFragmentsSlot).keys()));
+      const stopInstalled = slots.observe(installedFragmentsSlot, (entries) =>
+        removals(new Set(entries.keys())),
+      );
       return () => {
         stopCommands();
         stopInstalled();

@@ -105,6 +105,9 @@ A fragment exposes a command to the queue in its `fragment.client.jsonc`. The op
 
 - **One subscription per `task`-exposed command**, `<fragment-id>.<command-id>` on `fragments.<fragment-id>.<command-id>`, created when the command reaches the bus. A runner serves it while the command is on the bus.
 - **A disabled fragment's commands leave the bus,** and their runners stop. The subscriptions stay, so tasks wait for the fragment's return and are served then. Removing the fragment removes its subscriptions, and its waiting tasks' publishers get an error reply.
+- **Removals while system.tasks is inactive** are caught up on its next activation: system.tasks keeps the installed fragments it last saw across a deactivation, and a fragment gone from them by the next activation is handled as a live removal (its subscriptions removed, its home's included, its waiting tasks' publishers answered with the error). Installed but disabled fragments keep their subscriptions.
+  - Only fragments this instance saw installed are reconciled, never every subscription in the queue whose fragment is missing here: the fragment DO's queue is shared by every page of the host, and another page's profile may hold fragments this one never installed (apps/notes' host-jobs e2e: a second page publishes to jobs-demo, installed by the first).
+  - A removal while no page runs (or before a reload) is not caught up: the instance's memory starts empty.
 - **Retries and dead letters** are the queue's. A handler that throws is retried up to the subscription's attempts (3 by default); the last failure replies with the error and goes to the dead letters.
 - **A fragment's home** (statewalker-root#410). With `storeOf`, a publish under `fragments.<id>.` goes to the queue on `<id>`'s home (another host, as the route table places it), never queued here instead.
   - The runners of `<id>`'s task-exposed commands lease from that queue, so the task is served there. Its reply's inbox is opened there too, and the publisher takes the reply from it.
@@ -113,7 +116,9 @@ A fragment exposes a command to the queue in its `fragment.client.jsonc`. The op
   - An unreachable home fails the publish with the store's error (`EHOSTUNREACH` from apps/notes' store).
   - `rehome()` after a Move: runners serve the new home. Tasks left in the old home's queue wait there.
 - **Rights.**
-  - Each task carries its publisher: `user` for the user and system code, `capability:<c>` for a caller that went through system.commands' gate.
+  - Each task carries its publisher: `user` for the user and system code, `capability:<id>` for a caller that went through system.commands' gate, where `<id>` is the hex SHA-256 of its capability. The capability itself, a bearer token, never reaches the queue's storage (tasks, inboxes, job logs, dead letters).
+  - system.tasks holds a published task's capability in memory, by its id, and gives it back to the handler when the task runs. A gated task therefore outlives neither a reload nor a move to another page: a task whose capability this host does not hold is refused for good (`forbidden: … the publisher's capability is not held on this host`), with an error reply and no retry. system.security's root key is in memory too, so such a token would not verify there anyway.
+  - Tasks stored before statewalker/statewalker-platform#64 hold the raw token as their sender. They are not migrated or scrubbed: no capability is held under that string, so they are refused when they run. Code from before the fix reads `capability:<id>` as a token, which the gate refuses: a rollback runs no task with the wrong rights.
   - A task a gated caller published runs only if the gate lets that caller run the target command when the task runs, as a direct call would be decided. It then runs as that caller (`callAs`), so its handler sees the capability, not the user. A refusal is final: the publisher gets the error, and the task is not tried again. Without a gate it is refused.
   - The user cancels any task and reads any job log. A gated caller cancels only its own tasks and reads only their job logs.
 
