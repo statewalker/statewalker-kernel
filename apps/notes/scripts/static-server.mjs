@@ -49,7 +49,16 @@ async function send(answer, response) {
   const cookies = answer.headers.getSetCookie?.() ?? [];
   if (cookies.length) headers["set-cookie"] = cookies;
   response.writeHead(answer.status, headers);
-  if (answer.body) for await (const chunk of answer.body) response.write(chunk);
+  if (answer.body) {
+    // A client gone (a page closing its event stream) cancels the body: its source learns it.
+    const reader = answer.body.getReader();
+    response.once("close", () => void reader.cancel().catch(() => {}));
+    for (;;) {
+      const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }));
+      if (done) break;
+      response.write(value);
+    }
+  }
   response.end();
 }
 
