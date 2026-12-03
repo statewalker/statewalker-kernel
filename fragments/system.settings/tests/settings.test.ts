@@ -380,3 +380,24 @@ describe("labels through system.l10n", () => {
     expect(settings.text("view.reset", "Reset to defaults")).toBe("Reset to defaults");
   });
 });
+
+describe("secrets in the settings (statewalker-root#265)", () => {
+  it("passes system.profile's fragment secrets through to the view, values never included", async () => {
+    const { createMemoryStorage, createSystemProfile } = await import(
+      "@statewalker/system.profile"
+    );
+    const { createSystemSettings } = await import("../src/index.js");
+    const profile = createSystemProfile({
+      storage: createMemoryStorage(),
+      vault: { iterations: 1000 },
+    });
+    await profile.vault.load();
+    await profile.vault.create("a long password");
+    // system.profile's model fits the settings' structural interface.
+    const system = createSystemSettings({ profile: profile.store, secrets: profile.secrets });
+    expect(system.settings.secrets).toBe(profile.secrets);
+    expect(createSystemSettings().settings.secrets).toBeUndefined();
+    await profile.secrets.settled();
+    expect(system.settings.secrets?.state()).toEqual({ status: "unlocked", fragments: [] });
+  });
+});

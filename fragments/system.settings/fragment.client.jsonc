@@ -136,7 +136,16 @@
           "activitybar.settings.title": "Paramètres",
           "view.empty": "Aucun fragment n'a de paramètres.",
           "view.reset": "Rétablir les valeurs par défaut",
-          "view.choose": "Choisir"
+          "view.choose": "Choisir",
+          "view.secrets.title": "Secrets",
+          "view.secrets.description": "Conservés chiffrés dans le coffre, et donnés seulement à la moitié serveur de ce fragment.",
+          "view.secrets.locked": "Déverrouillez le coffre pour saisir les secrets.",
+          "view.secrets.absent": "Créez le coffre pour saisir les secrets.",
+          "view.secrets.corrupt": "Le coffre est illisible : les secrets ne peuvent pas être saisis.",
+          "view.secrets.set": "Défini",
+          "view.secrets.unset": "Non défini",
+          "view.secrets.save": "Enregistrer",
+          "view.secrets.clear": "Effacer"
         }
       }
     }

@@ -1,6 +1,7 @@
 import type { ActivationContext, KernelProfile } from "@statewalker/kernel.core";
 import { createMemoryKeyStore, type VaultKeyStore } from "./key-store.js";
 import type { PasskeyAuthenticator } from "./passkeys.js";
+import { createFragmentSecrets, type FragmentSecrets } from "./secrets.js";
 import { createVault, type Vault } from "./vault.js";
 
 /** The profile key the vault's record is kept under (its text, as `createVault` writes it). */
@@ -104,7 +105,12 @@ export interface SystemProfile {
   readonly store: ProfileStore;
   /** The secrets vault, its record under `vault` in the same storage. Call `load()` first. */
   readonly vault: Vault;
-  /** Activate the client aspect (no points yet). Returns the cleanup. */
+  /**
+   * The fragments' secrets (statewalker-root#265): their declarations on the `secrets` point,
+   * each fragment's values in the vault under its id, and the host's env bindings per fragment.
+   */
+  readonly secrets: FragmentSecrets;
+  /** Activate the client aspect: follow the `secrets` point. Returns the cleanup. */
   activate(context: ActivationContext): () => void;
 }
 
@@ -126,5 +132,6 @@ export function createSystemProfile(options: SystemProfileOptions = {}): SystemP
     ...(options.vault?.iterations ? { iterations: options.vault.iterations } : {}),
     ...(options.vault?.passkeyName ? { passkeyName: options.vault.passkeyName } : {}),
   });
-  return { store, vault, activate: () => () => undefined };
+  const secrets = createFragmentSecrets(vault);
+  return { store, vault, secrets, activate: (context) => secrets.activate(context) };
 }

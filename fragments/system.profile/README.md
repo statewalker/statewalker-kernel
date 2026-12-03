@@ -2,7 +2,7 @@
 
 ## What it is
 
-The core fragment that keeps the user's profile on this device: JSON values under string keys, in Web Storage (`localStorage`) or in memory, and the **vault**, where secrets are kept encrypted. system.workbench keeps its layouts per device mode in the profile, system.settings each fragment's settings values (under `settings/<fragment-id>`), and the store is a `KernelProfile`, so the kernel keeps its fragment records in it too. Its client half is the vault view, with an entry in the activity bar. The `secrets` point (each fragment's declared secrets, given to its server half as env bindings) comes with statewalker-root#265. It is a private workspace package, `@statewalker/system.profile`: `src/` has no React, no DOM rendering and no Node built-ins; `client/` is React.
+The core fragment that keeps the user's profile on this device: JSON values under string keys, in Web Storage (`localStorage`) or in memory, and the **vault**, where secrets are kept encrypted. system.workbench keeps its layouts per device mode in the profile, system.settings each fragment's settings values (under `settings/<fragment-id>`), and the store is a `KernelProfile`, so the kernel keeps its fragment records in it too. Its client half is the vault view, with an entry in the activity bar. It opens the `secrets` point in its client aspect: a fragment declares there the secrets it uses, the user enters them (in system.settings' view), the vault keeps them under the fragment's id, and the host gives the fragment's server half its own as env bindings (statewalker-root#265). It is a private workspace package, `@statewalker/system.profile`: `src/` has no React, no DOM rendering and no Node built-ins; `client/` is React.
 
 ## Why it exists
 
@@ -44,6 +44,9 @@ await mail.get("api-key"); // throws VaultLockedError
 | `ProfileStore` | `get(key)` (a copy; `undefined` when absent or not JSON), `set(key, value)` (throws a `TypeError` for a value JSON cannot hold, and whatever the storage throws), `delete(key)`, `keys(prefix?)`. A `KernelProfile`. The `vault` key is the vault's: leave it alone. |
 | `Vault` | `state()` and `observe(listener)`: the public state (`status`: `absent`, `locked`, `unlocked` or `corrupt`; `reason` when corrupt, `{ code: "corrupt" \| "unknown-version", message }`; `remembered`; `notice`, what the last change could not do; the passkeys' ids and dates), never a secret. `load()`, `create(password, { remember })`, `unlock(password, { remember })` (false: wrong password), `unlockWithPasskey({ remember })`, `passkeysAvailable()`, `addPasskey(password)` (the password is checked before the browser asks), `removePasskey(id)`, `lock()`, `forget()` (drops the remembered key), `secrets(namespace)`. |
 | `SecretScope` | A namespace's secrets (`namespace` is a fragment id: `system.ai`, `org.example.mail`): `get(name)`, `put(name, value)`, `delete(name)`, `names()`. Names are 1 to 128 of `A-Za-z0-9._-`; values strings up to 64 KiB. Every call needs the vault unlocked (`VaultLockedError`). |
+| `FragmentSecrets` (`profile.secrets`) | The fragments' secrets (statewalker-root#265): `declared()` (each resolved fragment's declared secrets), `state()` and `observe(listener)` (the vault's `status` and, while unlocked, whether each is `set`; never a value), `settled()`, `of(fragment)` (a `FragmentSecretScope`), `bindings(fragment)` (the host's: the fragment's own set secrets by name, `{}` while the vault is not unlocked), `removeData(fragment)`. |
+| `FragmentSecretScope` | One fragment's secrets: `put(name, value)`, `delete(name)`, only for names it declares (`SecretsError`); no way to read a value back. |
+| `SecretsError` (`code`: `unknown-fragment`, `unknown-secret`), `SECRETS_POINT`, `secretSchema`, `SECRET_NAME_PATTERN`, `SecretsState`, `DeclaredSecret` | What a scope throws; the point's short id, schema and name form. |
 | `VaultLockedError`, `VaultUnavailableError` (`reason`), `PasskeyProblem`, `PASSKEY_MESSAGES` | What the vault throws; their messages never hold a secret. |
 | `createIndexedDbKeyStore(name)`, `createMemoryKeyStore()`, `VaultKeyStore` | Where a remembered key is kept, as a `CryptoKey` (structured clone), never as bytes. |
 | `createWebAuthnPasskeys({ rpName, rpId? })`, `createMemoryAuthenticator()`, `PasskeyAuthenticator` | The browser's passkeys (discoverable, user verification required, PRF); an authenticator in memory for tests. |
@@ -62,7 +65,47 @@ const coreModules = {
 };
 ```
 
+A fragment declares a secret on the `secrets` point, in its `fragment.client.jsonc` (core fragments' points take their short id), and reads it in its server half from `env`:
+
+```jsonc
+{
+  "point": "secrets",
+  "data": {
+    "name": "EXPORT_SIGNING_KEY",
+    "title": "Export signing key",
+    "description": "Signs each export (HMAC-SHA-256), so that a reader can check it came from you."
+  }
+}
+```
+
+The host wires the secrets into the settings view, "remove with data" and its server halves (apps/notes):
+
+```ts
+const settings = createSystemSettings({ profile: profile.store, secrets: profile.secrets });
+const kernel = createKernel({
+  /* ... */
+  removeData: async (fragment) => {
+    settings.removeData(fragment.id);
+    await profile.secrets.removeData(fragment.id);
+  },
+  activators: {
+    client: (f, context) => (f.id === SYSTEM_PROFILE_ID ? profile.activate(context) : /* ... */),
+  },
+});
+// Each server half's project, with its own secrets as `vars` (env bindings):
+const vars = await profile.secrets.bindings(fragment.id);
+```
+
 ## Internals
+
+### Fragments' secrets
+
+One extension of `secrets` declares one secret: `{ name, title?, description? }`, `name` an env binding name (`^[A-Z][A-Z0-9_]{0,63}$`); the kernel refuses any other. A fragment's secrets live in the vault under its id, `<fragment-id>/<name>`, so the same name in two fragments is two secrets. The declarations follow the registry: a disabled or removed fragment's leave `declared()`, and its values stay in the vault until it is removed with data.
+
+- **A fragment reaches only its own.** `of(fragment)` sets and clears only the names that fragment declares while it is resolved (`SecretsError` otherwise), and has no read. In a page every fragment's client code shares one realm (ADR `2026-11-19-code-kinds-and-trust`), so the scope a fragment asks for is declared, not proven: the scope keeps fragments from reaching each other's names by mistake, not page code from the vault.
+- **Only the host reads values.** `bindings(fragment)` gives the fragment's own declared secrets that have a value, `{}` while the vault is locked, absent or unreadable. The host gives them to that fragment's server half alone (apps/notes: the shard pool's project `vars`, the server half loaded again when they change). Agents and sandboxes get no vault and no bindings.
+- **Removal.** A plain removal keeps the values; `removeData` (a removal with data) deletes the fragment's namespace from an unlocked vault, and leaves it in a locked one (reported on the console).
+- Nothing logs a value, and `state()` never holds one.
 
 ### The profile store
 

@@ -179,6 +179,17 @@ The `node` configuration offers the binding (`launch.json`'s `bindings`) and run
 | With `indexedDB` throwing (an init script): the app boots; creating with "Remember on this device" unlocks and says the key could not be remembered; after a reload the vault is locked and the password opens it | The vault never depends on IndexedDB: the remembered key is a convenience |
 | The record replaced by text that is not JSON, or given `version: 2`: after a reload the view says why ("not readable", "version 2"), offers nothing that writes, `unlock` and `create` throw `VaultUnavailableError`, and after another reload localStorage holds the same bytes | A corrupt vault or one of an unknown version stays locked, says why, and is never written over |
 
+`tests/secrets.e2e.test.ts` (seam 2, `browser`) covers fragment secrets (statewalker/statewalker-root#265). notes-export declares `EXPORT_SIGNING_KEY` on system.profile's `secrets` point, and its server half signs each export with it (HMAC-SHA-256), so the test checks the binding without the key leaving the server half:
+
+| Test step | Feature |
+| --- | --- |
+| Installed (its consent screen lists "Export signing key" under secrets, checked in `tests/notes-export.e2e.test.ts`), an export has no signature | No key, no binding |
+| Settings shows notes-export's secrets card, "Not set"; the key typed and saved: "Set", the field emptied; the next exports are signed with that key; no localStorage item holds it | A secret entered in settings reaches the server half as an env binding: the shard pool loads it again with the fragment's own secrets as `vars` (`src/fragment-servers.ts`) |
+| `platform.vault.lock()`: exports are unsigned again, and the card says to unlock the vault | A locked vault gives no bindings |
+| `platform.secrets.of("org.statewalker.notes").put("EXPORT_SIGNING_KEY", …)` is refused (`SecretsError`); `bindings("org.statewalker.notes")` is empty while notes-export's holds the key; the settings view has no secrets card for notes | A fragment cannot read or set another fragment's secret |
+
+While a server half is loaded again it answers 503 for a moment: CellB's pool replaces a project by removing it and adding it again, as an upgrade does. The `node` and `wrangler` configurations do not inject secrets yet (Cloudflare secrets come with statewalker/statewalker-root#266).
+
 `tests/l10n.e2e.test.ts` (seam 2) switches the interface language, in an `en-US` browser context:
 
 | Test step | Feature |

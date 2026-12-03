@@ -13,6 +13,7 @@ import type { Kernel } from "@statewalker/kernel.core";
 import { createSurfaceDock } from "@statewalker/system.a2ui/client";
 import { applyAppearance, BrandMark } from "@statewalker/system.appearance/client";
 import { LanguagePicker } from "@statewalker/system.l10n/client";
+import type { FragmentSecrets } from "@statewalker/system.profile";
 import { createStorageProfile } from "@statewalker/system.profile";
 import { WorkbenchView } from "@statewalker/system.workbench/client";
 import { createRoot } from "react-dom/client";
@@ -45,8 +46,8 @@ const placement: Placement = createPlacement({
 });
 window.placement = placement;
 /** The kernel, once boot has installed the app's fragments: the server halves start then. */
-let kernelKnown!: (kernel: Kernel) => void;
-const kernel = new Promise<Kernel>((resolve) => {
+let kernelKnown!: (known: { kernel: Kernel; secrets: FragmentSecrets }) => void;
+const kernel = new Promise<{ kernel: Kernel; secrets: FragmentSecrets }>((resolve) => {
   kernelKnown = resolve;
 });
 /** The current attempt to start the server halves in this origin; none after a failed one. */
@@ -60,9 +61,15 @@ let attempt: Promise<void> | undefined;
 function ready(): Promise<void> {
   if (launch.fragments !== "browser") return Promise.resolve();
   attempt ??= kernel
-    .then(async (k) => {
+    .then(async (known) => {
       const { startFragmentServers } = await import("./fragment-servers.js");
-      window.fragmentServers = await startFragmentServers(k, base, launch);
+      // Each server half with its own secrets as env bindings (statewalker-root#265).
+      window.fragmentServers = await startFragmentServers(
+        known.kernel,
+        base,
+        launch,
+        known.secrets,
+      );
     })
     .catch((error: unknown) => {
       attempt = undefined;
@@ -118,8 +125,8 @@ const platform = await boot({
         // server host keeps its own.
         ...(launch.fragments === "browser"
           ? {
-              started: (k: Kernel) => {
-                kernelKnown(k);
+              started: (k: Kernel, system: { readonly secrets: FragmentSecrets }) => {
+                kernelKnown({ kernel: k, secrets: system.secrets });
                 // Started beside the shell; each activation waiting on it reports a failure.
                 ready().catch(() => {});
               },

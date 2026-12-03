@@ -7,6 +7,11 @@
 // The pool follows the kernel: a fragment with a server aspect is loaded while the kernel has it
 // resolved, kept known as disabled (the router answers 503, without waking a DO) while it is
 // installed but not resolved, and dropped (404) once it is removed.
+//
+// Each server half gets its own secrets as env bindings (statewalker/statewalker-root#265): the
+// values system.profile's vault holds for the names the fragment declares, as `vars` of its
+// project. When they change (a value entered or cleared, the vault unlocked or locked) the server
+// half is loaded again with them, its data kept.
 import { type FragmentTabs, joinFragmentShards } from "@statewalker/cellb/tabs";
 import {
   type InstalledFragment,
@@ -67,6 +72,43 @@ export async function dropFragmentsServiceWorker(base: URL): Promise<boolean> {
   return navigator.serviceWorker.controller !== null;
 }
 
+/**
+ * What the pool needs of the fragments' secrets (system.profile's `FragmentSecrets` fits): a
+ * fragment's own values by env binding name, and a call on every change that may alter them.
+ */
+export interface ServerSecrets {
+  bindings(fragment: string): Promise<Record<string, string>>;
+  observe(listener: () => void): () => void;
+}
+
+/** The names a project's configuration already binds: a secret never replaces one of them. */
+function boundNames(config: Record<string, unknown>): Set<string> {
+  const names = new Set<string>();
+  for (const value of Object.values(config)) {
+    const list = Array.isArray(value)
+      ? value
+      : value &&
+          typeof value === "object" &&
+          Array.isArray((value as { bindings?: unknown }).bindings)
+        ? (value as { bindings: unknown[] }).bindings
+        : [];
+    for (const item of list) {
+      const name =
+        (item as { binding?: unknown; name?: unknown } | null)?.binding ??
+        (item as { name?: unknown } | null)?.name;
+      if (typeof name === "string") names.add(name);
+    }
+  }
+  return names;
+}
+
+/** A digest of a fragment's bindings, to tell whether they changed without keeping the values. */
+async function fingerprint(bindings: Record<string, string>): Promise<string> {
+  const text = JSON.stringify(Object.entries(bindings).sort(([a], [b]) => a.localeCompare(b)));
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export interface FragmentServers {
   readonly pool: FragmentTabs;
   /** The archive whose server half the pool runs for `id`, or undefined. */
@@ -96,6 +138,7 @@ export async function startFragmentServers(
   kernel: Kernel,
   base: URL,
   launch: LaunchConfig,
+  secrets?: ServerSecrets,
 ): Promise<FragmentServers> {
   // The ServiceWorker's scope is the app's folder: its pages, and `fragments/…` below it.
   const registration = await navigator.serviceWorker.register(new URL("fragments-sw.js", base), {
@@ -117,7 +160,10 @@ export async function startFragmentServers(
   });
 
   /** A fragment's server half as a shard loads it: its wrangler.jsonc and its built bundle. */
-  const archives = new Map<string, Promise<{ config: object; code: { bundle: string } }>>();
+  const archives = new Map<
+    string,
+    Promise<{ config: Record<string, unknown>; code: { bundle: string } }>
+  >();
   const archiveOf = (fragment: InstalledFragment) => {
     let archive = archives.get(fragment.archive);
     if (!archive) {
@@ -129,7 +175,7 @@ export async function startFragmentServers(
         const wrangler = fragment.files["wrangler.jsonc"];
         if (wrangler === undefined) throw new Error(`${fragment.id}: no wrangler.jsonc`);
         return {
-          config: parseJsonc(wrangler).value as object,
+          config: parseJsonc(wrangler).value as Record<string, unknown>,
           code: { bundle: await bundle.text() },
         };
       })();
@@ -144,22 +190,56 @@ export async function startFragmentServers(
 
   /** The archive each fragment's loaded server half came from. */
   const loaded = new Map<string, string>();
+  /** The fingerprint of the secrets each loaded server half was given. */
+  const loadedSecrets = new Map<string, string>();
+
+  /** The project of a fragment's server half: its archive's, its own secrets as `vars`. */
+  const projectOf = async (fragment: InstalledFragment) => {
+    const archive = await archiveOf(fragment);
+    const bindings = (await secrets?.bindings(fragment.id)) ?? {};
+    const taken = boundNames(archive.config);
+    const vars: Record<string, unknown> = {
+      ...((archive.config.vars as Record<string, unknown> | undefined) ?? {}),
+    };
+    for (const [name, value] of Object.entries(bindings)) {
+      if (taken.has(name) || Object.hasOwn(vars, name)) {
+        console.warn(
+          `[fragments] ${fragment.id}: the secret ${name} would replace a binding; left out`,
+        );
+        continue;
+      }
+      vars[name] = value;
+    }
+    return {
+      project: { config: { ...archive.config, vars }, code: archive.code },
+      secrets: await fingerprint(bindings),
+    };
+  };
   /** Why each fragment's server half did not follow the kernel on the last pass. */
   const failures = new Map<string, unknown>();
 
   /** One fragment made to match the kernel: loaded, reloaded on a new archive, enabled or disabled. */
   const follow = async (fragment: InstalledFragment, want: "enabled" | "disabled") => {
     let state = pool.state(fragment.id);
-    // An upgrade (or a rollback) brought another archive: its server half is loaded afresh.
-    if (state !== undefined && loaded.get(fragment.id) !== fragment.archive) {
+    const next = want === "enabled" || state === undefined ? await projectOf(fragment) : undefined;
+    // An upgrade (or a rollback) brought another archive, or its secrets changed: its server half
+    // is loaded afresh, its data kept.
+    if (
+      state !== undefined &&
+      (loaded.get(fragment.id) !== fragment.archive ||
+        (next !== undefined && loadedSecrets.get(fragment.id) !== next.secrets))
+    ) {
       await pool.remove(fragment.id);
       loaded.delete(fragment.id);
+      loadedSecrets.delete(fragment.id);
       state = undefined;
     }
     if (state === want) return;
     if (state === undefined) {
-      await pool.add(fragment.id, await archiveOf(fragment));
+      const { project, secrets: digest } = next ?? (await projectOf(fragment));
+      await pool.add(fragment.id, project);
       loaded.set(fragment.id, fragment.archive);
+      loadedSecrets.set(fragment.id, digest);
       if (want === "disabled") await pool.disable(fragment.id);
     } else if (want === "disabled") await pool.disable(fragment.id);
     else await pool.enable(fragment.id);
@@ -176,6 +256,7 @@ export async function startFragmentServers(
       if (!installed.get(id)?.manifest.aspects.server) {
         await pool.remove(id);
         loaded.delete(id);
+        loadedSecrets.delete(id);
       }
     for (const fragment of installed.values()) {
       if (!fragment.manifest.aspects.server) continue;
@@ -201,6 +282,7 @@ export async function startFragmentServers(
   };
   const stopInstalled = kernel.slots.observe(installedFragmentsSlot, () => void schedule());
   const stopResolved = kernel.slots.observe(resolvedFragmentsSlot, () => void schedule());
+  const stopSecrets = secrets?.observe(() => void schedule());
   await schedule();
   return {
     pool,
@@ -216,6 +298,7 @@ export async function startFragmentServers(
       const removed = queue.then(async () => {
         await pool.remove(id, { withData: true });
         loaded.delete(id);
+        loadedSecrets.delete(id);
       });
       // The queue goes on whatever this removal does; the caller gets its outcome.
       queue = removed.catch((error: unknown) => {
@@ -226,6 +309,7 @@ export async function startFragmentServers(
     async close() {
       stopInstalled();
       stopResolved();
+      stopSecrets?.();
       await queue;
       await pool.close();
     },

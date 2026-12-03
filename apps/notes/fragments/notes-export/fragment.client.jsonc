@@ -1,10 +1,20 @@
-// The client aspect of notes-export: its action on the notes fragment's `actions` point, the
+// The client aspect of notes-export: its signing key on system.profile's `secrets` point (entered
+// in the settings, given to its server half as the env binding EXPORT_SIGNING_KEY,
+// statewalker/statewalker-root#265), its action on the notes fragment's `actions` point, the
 // `export-notes` command (offered to agents as a write), `export-slowly` (run from system.tasks'
 // queue: the `task` exposure), its entry in the notes menu, and the Exports view with its activity
 // bar entry.
 {
   "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
   "extensions": [
+    {
+      "point": "secrets",
+      "data": {
+        "name": "EXPORT_SIGNING_KEY",
+        "title": "Export signing key",
+        "description": "Signs each export (HMAC-SHA-256), so that a reader can check it came from you."
+      }
+    },
     {
       "point": "org.statewalker.notes/actions",
       "data": {

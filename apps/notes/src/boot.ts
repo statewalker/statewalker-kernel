@@ -70,6 +70,7 @@ import {
   createIndexedDbKeyStore,
   createSystemProfile,
   createWebAuthnPasskeys,
+  type FragmentSecrets,
   type ProfileStore,
   SYSTEM_PROFILE_ID,
   systemProfileArchive,
@@ -117,6 +118,11 @@ export interface Platform {
    * authority anyway (statewalker-root ADR 2026-11-19-code-kinds-and-trust).
    */
   readonly vault: Vault;
+  /**
+   * The fragments' secrets (system.profile, statewalker-root#265): declared on the `secrets` point,
+   * entered in the settings view, given to each server half as its env bindings.
+   */
+  readonly secrets: FragmentSecrets;
   readonly appearance: Appearance;
   /** system.settings: every enabled fragment's settings page, the values in the profile. */
   readonly settings: Settings;
@@ -195,7 +201,7 @@ export interface BootOptions {
    * Called once the kernel has installed the app's fragments, before their client aspects are
    * activated: what runs the server halves starts here (their activations wait for it).
    */
-  readonly started?: (kernel: Kernel) => void;
+  readonly started?: (kernel: Kernel, system: { readonly secrets: FragmentSecrets }) => void;
   /**
    * The base URL of a fragment's home when the route table places it on another host
    * (statewalker-root#410): system.tasks publishes its tasks, and serves its commands, in the queue
@@ -463,7 +469,12 @@ export async function boot({
   const host = createSystemHost({ defaults: createBrowserHostServices() });
   // Every fragment's settings page, its values in the profile (`settings/<fragment-id>`).
   // Their labels in the interface language, through system.l10n.
-  const settings = createSystemSettings({ profile: userProfile, l10n: l10n.l10n });
+  // Each fragment's declared secrets show there too, entered into the vault (statewalker-root#265).
+  const settings = createSystemSettings({
+    profile: userProfile,
+    l10n: l10n.l10n,
+    secrets: system.secrets,
+  });
   /** Core fragments' client modules: what their own references (`./index.js`) resolve to. */
   const coreModules: Record<string, () => Promise<Record<string, unknown>>> = {
     [SYSTEM_WORKBENCH_ID]: async () => workbench.module,
@@ -509,6 +520,8 @@ export async function boot({
     // keeps them, so a reinstall finds them.
     removeData: async (fragment) => {
       settings.removeData(fragment.id);
+      // Its secrets leave the vault too (an unlocked one; a locked vault keeps them).
+      await system.secrets.removeData(fragment.id);
       if (fragment.manifest.aspects.server) await removeServerData?.(fragment.id);
     },
     resolvers: {
@@ -596,7 +609,7 @@ export async function boot({
   await kernel.start();
 
   const firstRun = await installFragments(kernel, userProfile, base, definition);
-  started?.(kernel);
+  started?.(kernel, { secrets: system.secrets });
   await kernel.activate("client");
   activateWhenResolved(kernel);
   return {
@@ -606,6 +619,7 @@ export async function boot({
     a2ui: a2ui.a2ui,
     profile: userProfile,
     vault: system.vault,
+    secrets: system.secrets,
     host: { services: host.services, provider: host.provider },
     appearance: appearance.appearance,
     settings: settings.settings,
