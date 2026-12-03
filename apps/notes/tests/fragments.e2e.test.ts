@@ -421,17 +421,23 @@ describe.skipIf(!runs("browser"))(
 // H3: a wrangler launch that fails after starting `wrangler dev` leaves no process behind.
 describe.skipIf(!runs("wrangler"))("a wrangler launch that fails", () => {
   it("stops the wrangler dev it started", async () => {
+    // The workerd processes on the machine, by pid. Others (an earlier test's, still exiting, or
+    // another program's) may come and go: only those this launch starts must not survive it
+    // (statewalker/statewalker-platform#91).
     const workerd = () => {
       try {
-        return execFileSync("pgrep", ["-f", "workerd"], { encoding: "utf8" })
-          .trim()
-          .split("\n")
-          .filter(Boolean).length;
+        return new Set(
+          execFileSync("pgrep", ["-f", "workerd"], { encoding: "utf8" })
+            .trim()
+            .split("\n")
+            .filter(Boolean),
+        );
       } catch {
-        return 0;
+        return new Set<string>();
       }
     };
     const before = workerd();
+    const started = () => [...workerd()].filter((pid) => !before.has(pid));
     // The app's port is taken: the launch fails once its wrangler dev runs.
     const taken = createHttpServer();
     await new Promise<void>((done) => taken.listen(0, "127.0.0.1", done));
@@ -441,9 +447,9 @@ describe.skipIf(!runs("wrangler"))("a wrangler launch that fails", () => {
     } finally {
       await new Promise((done) => taken.close(done));
     }
-    for (let i = 0; i < 100 && workerd() > before; i++)
+    for (let i = 0; i < 100 && started().length > 0; i++)
       await new Promise((r) => setTimeout(r, 100));
-    expect(workerd()).toBe(before);
+    expect(started()).toEqual([]);
   }, 180_000);
 });
 
