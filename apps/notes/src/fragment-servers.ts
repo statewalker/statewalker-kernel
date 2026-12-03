@@ -12,10 +12,17 @@
 // values system.profile's vault holds for the names the fragment declares, as `vars` of its
 // project. When they change (a value entered or cleared, the vault unlocked or locked) the server
 // half is loaded again with them, its data kept.
+//
+// The pool runs the newest copy a tab added of each server half, so a tab never adds, or changes,
+// one whose archive is not the one the profile records (statewalker/statewalker-platform#131): a
+// tab whose kernel lags another tab's upgrade or rollback leaves the pool alone until its kernel
+// has followed the record, which brings another pass.
 import { createWebSocketClass } from "@statewalker/cellb";
 import { serviceWorkerConnector } from "@statewalker/cellb/browser";
 import { type FragmentTabs, joinFragmentShards } from "@statewalker/cellb/tabs";
 import {
+  type FragmentRecord,
+  fragmentRecordKey,
   type InstalledFragment,
   installedFragmentsSlot,
   type Kernel,
@@ -58,6 +65,14 @@ export interface LaunchConfig {
    * every key.
    */
   readonly classMigrations?: readonly string[];
+}
+
+/** The archive a profile records for fragment `id`, as `startFragmentServers` asks for it. */
+export function recordedArchiveOf(profile: {
+  get(key: string): unknown;
+}): (id: string) => Promise<string | undefined> {
+  return async (id) =>
+    ((await profile.get(fragmentRecordKey(id))) as FragmentRecord | undefined)?.archive;
 }
 
 /** launch.json, or `none` when the page has none. */
@@ -170,6 +185,11 @@ export async function startFragmentServers(
    */
   rootOf: (id: string, version: string) => Promise<URL> = async (id) =>
     new URL(`archives/${id}/`, base),
+  /**
+   * The archive the profile records for fragment `id` (`fragments/<id>`), which every tab shares:
+   * the pool is never given another. None: the kernel's archive is taken as it is.
+   */
+  recordedArchive?: (id: string) => Promise<string | undefined>,
 ): Promise<FragmentServers> {
   // The ServiceWorker's scope is the app's folder: its pages, and `fragments/…` below it.
   const registration = await navigator.serviceWorker.register(new URL("fragments-sw.js", base), {
@@ -252,8 +272,21 @@ export async function startFragmentServers(
   /** Why each fragment's server half did not follow the kernel on the last pass. */
   const failures = new Map<string, unknown>();
 
+  /** Throws when the profile records another archive of `fragment` than this tab's kernel runs. */
+  const assertRecorded = async (fragment: InstalledFragment) => {
+    const recorded = await recordedArchive?.(fragment.id);
+    if (recorded !== undefined && recorded !== fragment.archive)
+      throw new Error(
+        `${fragment.id}: this tab runs ${fragment.manifest.version} (${fragment.archive}), the profile records ${recorded}: the pool waits for this tab to follow it`,
+      );
+  };
+
   /** One fragment made to match the kernel: loaded, reloaded on a new archive, enabled or disabled. */
   const follow = async (fragment: InstalledFragment, want: "enabled" | "disabled") => {
+    // Another tab upgraded or rolled it back, and this tab's kernel has not followed yet: adding
+    // this archive would replace the recorded one in every tab. Checked first, and again right
+    // before each write to the pool, since another tab may upgrade while this pass awaits.
+    await assertRecorded(fragment);
     let state = pool.state(fragment.id);
     const next = want === "enabled" || state === undefined ? await projectOf(fragment) : undefined;
     // An upgrade (or a rollback) brought another archive, or its secrets changed: its server half
@@ -271,12 +304,16 @@ export async function startFragmentServers(
     if (state === want) return;
     if (state === undefined) {
       const { project, secrets: digest } = next ?? (await projectOf(fragment));
+      await assertRecorded(fragment);
       unsupported.set(fragment.id, (await pool.add(fragment.id, project)).unsupported);
       loaded.set(fragment.id, fragment.archive);
       loadedSecrets.set(fragment.id, digest);
       if (want === "disabled") await pool.disable(fragment.id);
     } else if (want === "disabled") await pool.disable(fragment.id);
-    else unsupported.set(fragment.id, (await pool.enable(fragment.id)).unsupported);
+    else {
+      await assertRecorded(fragment);
+      unsupported.set(fragment.id, (await pool.enable(fragment.id)).unsupported);
+    }
   };
 
   /**

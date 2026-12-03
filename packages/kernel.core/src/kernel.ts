@@ -132,6 +132,14 @@ export interface KernelOptions extends ExtensionRegistryOptions {
     fragment: InstalledFragment,
     migration: ClassMigration,
   ) => void | Promise<void>;
+  /**
+   * Called once an upgrade or a rollback of fragment `id` has settled (its record and the
+   * migrations it ran written, its aspects active again or failed) whenever it changed the
+   * archive the profile records, a failed migration included. Not called by `follow`. A host
+   * whose profile other kernels share (the tabs of a browser app) tells them here to `follow`.
+   * Errors it throws are reported to `onError` and change nothing.
+   */
+  readonly onArchiveChange?: (id: string) => void | Promise<void>;
 }
 
 /** How to upgrade a fragment. */
@@ -221,6 +229,17 @@ export interface Kernel {
    * recorded or once the upgrade has run a migration.
    */
   rollback(id: string): Promise<InstalledFragment>;
+  /**
+   * Bring fragment `id` to the archive the profile records, when another kernel sharing the
+   * profile (another tab) upgraded or rolled it back: deactivate it (its dependents first), swap
+   * the archive in from the store, and activate again what was active. The record is
+   * authoritative, so an older archive is accepted. Nothing is run again and nothing is written:
+   * the migrations and the record are the other kernel's. Resolves the fragment swapped in, or
+   * undefined when there is nothing to follow (not installed here, no record, or the record's
+   * archive is the installed one). Refused, nothing changed, when the recorded archive is not in
+   * the store or the swap would be refused (a dependent's requirement).
+   */
+  follow(id: string): Promise<InstalledFragment | undefined>;
   /**
    * The last upgrade of fragment `id` the profile records: the version and archive it replaced
    * (what `rollback` goes back to) and the migrations it ran (`rollback` is refused once there
@@ -858,6 +877,30 @@ export function createKernel(options: KernelOptions): Kernel {
     }
   }
 
+  /**
+   * `op` (an upgrade or a rollback of its first argument), then `onArchiveChange` once it has
+   * settled, when the archive the profile records changed: also after a failed migration, whose
+   * record names the new archive.
+   */
+  function announced<A extends [string, ...unknown[]], R>(op: (...args: A) => Promise<R>) {
+    return async (...args: A): Promise<R> => {
+      const [id] = args;
+      const before = (await readRecord(id))?.archive;
+      try {
+        return await op(...args);
+      } finally {
+        const after = (await readRecord(id))?.archive;
+        if (options.onArchiveChange && after !== undefined && after !== before) {
+          try {
+            await options.onArchiveChange(id);
+          } catch (error) {
+            options.onError?.(id, "client", error);
+          }
+        }
+      }
+    };
+  }
+
   function dependentsOf(id: string): string[] {
     const affected = withDependents(resolvedFragmentsSlot, [id]);
     return ordered(resolvedFragmentsSlot)
@@ -978,7 +1021,7 @@ export function createKernel(options: KernelOptions): Kernel {
       for (const aspect of ASPECTS) await deactivateAll(aspect, undefined);
     }),
     upgrade: serial(
-      async (id: string, files: FragmentFiles, upgradeOptions: UpgradeOptions = {}) => {
+      announced(async (id: string, files: FragmentFiles, upgradeOptions: UpgradeOptions = {}) => {
         const current = installed(id);
         if (!current) throw new FragmentLifecycleError(`"${id}" is not installed`);
         if (current.core) {
@@ -1045,54 +1088,72 @@ export function createKernel(options: KernelOptions): Kernel {
           }
         });
         return next;
-      },
+      }),
     ),
-    rollback: serial(async (id: string) => {
-      const current = installed(id);
-      if (!current) throw new FragmentLifecycleError(`"${id}" is not installed`);
-      const upgrade = (await readRecord(id))?.upgrade;
-      if (!upgrade) {
-        throw new FragmentRollbackError(id, `"${id}" has no upgrade to roll back`);
-      }
-      const files = await archiveStore.get(upgrade.from.archive);
-      // Every migration the upgrade ran, or that may have touched the data since (started,
-      // failed, or applied and unknown to the previous archive), forbids going back.
-      const state = (await readMigrationState(id)) ?? { applied: [] };
-      const previous = files
-        ? readMigrations(files, readManifest(files).manifest ?? current.manifest).migrations.map(
-            (m) => m.tag,
-          )
-        : [];
-      const migrated = [
-        ...new Set([
-          ...upgrade.migrations,
-          ...touched(state).filter(
-            (tag) => !state.applied.includes(tag) || !previous.includes(tag),
-          ),
-        ]),
-      ];
-      if (migrated.length > 0) {
-        throw new FragmentRollbackError(
-          id,
-          `"${id}" cannot be rolled back: the migrations ${migrated.join(", ")} have run on its data, or may have`,
-          migrated,
-        );
-      }
-      if (!files) {
-        throw new FragmentRollbackError(
-          id,
-          `"${id}" cannot be rolled back: the archive ${upgrade.from.archive} is not in the store`,
-        );
-      }
-      const next = await prepareSwap(current, files, false);
-      await archiveStore.put(next.archive, next.files);
-      await swap(current, next, async () => {
-        await writeRecord(id, {
-          version: next.manifest.version,
-          archive: next.archive,
-          enabled: has(enabledFragmentsSlot, id),
+    rollback: serial(
+      announced(async (id: string) => {
+        const current = installed(id);
+        if (!current) throw new FragmentLifecycleError(`"${id}" is not installed`);
+        const upgrade = (await readRecord(id))?.upgrade;
+        if (!upgrade) {
+          throw new FragmentRollbackError(id, `"${id}" has no upgrade to roll back`);
+        }
+        const files = await archiveStore.get(upgrade.from.archive);
+        // Every migration the upgrade ran, or that may have touched the data since (started,
+        // failed, or applied and unknown to the previous archive), forbids going back.
+        const state = (await readMigrationState(id)) ?? { applied: [] };
+        const previous = files
+          ? readMigrations(files, readManifest(files).manifest ?? current.manifest).migrations.map(
+              (m) => m.tag,
+            )
+          : [];
+        const migrated = [
+          ...new Set([
+            ...upgrade.migrations,
+            ...touched(state).filter(
+              (tag) => !state.applied.includes(tag) || !previous.includes(tag),
+            ),
+          ]),
+        ];
+        if (migrated.length > 0) {
+          throw new FragmentRollbackError(
+            id,
+            `"${id}" cannot be rolled back: the migrations ${migrated.join(", ")} have run on its data, or may have`,
+            migrated,
+          );
+        }
+        if (!files) {
+          throw new FragmentRollbackError(
+            id,
+            `"${id}" cannot be rolled back: the archive ${upgrade.from.archive} is not in the store`,
+          );
+        }
+        const next = await prepareSwap(current, files, false);
+        await archiveStore.put(next.archive, next.files);
+        await swap(current, next, async () => {
+          await writeRecord(id, {
+            version: next.manifest.version,
+            archive: next.archive,
+            enabled: has(enabledFragmentsSlot, id),
+          });
         });
-      });
+        return next;
+      }),
+    ),
+    follow: serial(async (id: string) => {
+      const current = installed(id);
+      if (!current) return undefined;
+      const record = await readRecord(id);
+      if (!record || record.archive === current.archive) return undefined;
+      const files = await archiveStore.get(record.archive);
+      if (!files) {
+        throw new FragmentLifecycleError(
+          `"${id}" cannot follow its record: the archive ${record.archive} is not in the store`,
+        );
+      }
+      // Checked as a rollback is: not necessarily later, its migrations the other kernel's.
+      const next = await prepareSwap(current, files, false);
+      await swap(current, next, async () => {});
       return next;
     }),
   };

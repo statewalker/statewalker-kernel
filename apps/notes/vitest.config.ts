@@ -11,6 +11,7 @@ const RUNTIME_SUITE = [
   "tests/remove-data.e2e.test.ts",
   "tests/lunora.e2e.test.ts",
   "tests/upgrade.e2e.test.ts",
+  "tests/upgrade-tabs.e2e.test.ts",
 ];
 const runtimeSuite = process.env.NOTES_SUITE === "runtimes";
 
