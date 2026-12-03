@@ -1,0 +1,10 @@
+// The server half of model-proxy: one fragment DO, `FRAGMENT`, at
+// `idFromName("org.statewalker.model-proxy")`, reached at `/fragments/org.statewalker.model-proxy/`.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "org-statewalker-model-proxy",
+  "main": "server/index.js",
+  "compatibility_date": "2025-06-01",
+  "durable_objects": { "bindings": [{ "name": "FRAGMENT", "class_name": "ModelProxyFragment" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ModelProxyFragment"] }]
+}

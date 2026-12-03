@@ -1,0 +1,19 @@
+// The model-proxy fragment of apps/assistant (statewalker/statewalker-root#272). Its client half
+// declares the provider's key and endpoint on system.profile's `secrets` point, so the vault keeps
+// them and the host gives them to its server half alone, as env bindings. Its server half is the
+// model proxy: agent sessions post each model step to `/fragments/org.statewalker.model-proxy/next`,
+// with no credential, and the proxy calls the provider with the key. Agents never see the key.
+{
+  "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment.v1.schema.json",
+  "id": "org.statewalker.model-proxy",
+  "version": "0.1.0",
+  "name": "Model proxy",
+  "description": "Calls the model provider with the key kept in your vault, so agents never see it.",
+  "engines": {
+    "platform": "^0.1.0"
+  },
+  "aspects": {
+    "server": {},
+    "client": {}
+  }
+}

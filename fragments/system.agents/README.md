@@ -6,7 +6,7 @@ The core fragment that runs agent sessions. A session's tools are the commands f
 
 ## Why it exists
 
-ADR `2026-11-21-commands-exposures-and-agents` (statewalker-root) makes agent tools ordinary harness tools projected from `agent`-exposed commands, and `system.agents` the plumbing that mounts them, streams session events, shows approvals and questions from any view (a notification plus a dialog) and offers mode switching, with the chat UI a separate fragment. ADR `2026-11-20-kernel-and-core-fragments` gives it the `agent-plugins`, `tools` and `agent-context` points, and makes it the only core fragment that can be disabled. Spec statewalker-root#215 (user stories 23, 35, 36 and 64) asks for agents that use only the commands a fragment exposes and the user's policy allows, and approvals that reach the user from any view. Its tracer (statewalker-root#269) brought sessions, tools, policy and approvals end to end on a fake model; statewalker-root#270 added `ask-user` and its A2UI surfaces; agent plugins and workbench context (statewalker-root#271) and a real model behind a proxy (statewalker-root#272) build on it.
+ADR `2026-11-21-commands-exposures-and-agents` (statewalker-root) makes agent tools ordinary harness tools projected from `agent`-exposed commands, and `system.agents` the plumbing that mounts them, streams session events, shows approvals and questions from any view (a notification plus a dialog) and offers mode switching, with the chat UI a separate fragment. ADR `2026-11-20-kernel-and-core-fragments` gives it the `agent-plugins`, `tools` and `agent-context` points, and makes it the only core fragment that can be disabled. Spec statewalker-root#215 (user stories 23, 35, 36 and 64) asks for agents that use only the commands a fragment exposes and the user's policy allows, and approvals that reach the user from any view. Its tracer (statewalker-root#269) brought sessions, tools, policy and approvals end to end on a fake model; statewalker-root#270 added `ask-user` and its A2UI surfaces; agent plugins and workbench context (statewalker-root#271) and a real model behind a proxy (statewalker-root#272, the proxy model) build on it.
 
 ## How to use
 
@@ -29,6 +29,7 @@ import {
 | `AgentSession` | `id`, `model`, `mode()`, `setMode(mode)`, `tools()`, `plugins()`, `events()`, `observe(listener)`, `busy()`, `send(text)` (resolves once the turn ends), `close()`. |
 | `AgentEvent`, `AgentMode`, `AgentTool`, `AGENT_MODES` | The events of a session, its modes (`default`, `read-only`) and the tools it offers. |
 | `AgentModel`, `ModelRequest`, `ModelStep`, `ModelMessage`, `ModelTool`, `ModelToolCall`, `createFakeModel()` | The model a session runs on, and the fake one. |
+| `createProxyModel({ url, fetch?, id? })`, `ProxyModelOptions` | A model behind a model proxy that holds the provider's key ("The proxy model"). |
 | `AgentPlugin`, `AgentSkill`, `AgentDefinition`, `ViewDescription`, `pluginOf`, `describeView(extensions, view)` | The plugins as sessions see them; a view's description. |
 | `showApprovals({ slots, security, dialogs?, notifications? })`, `Requests`, `inputText(input)` | The approvals UI on its own (what `activate` runs). |
 
@@ -151,6 +152,10 @@ Every host runs it by default, with no account and no network. It is determinist
 
 A real model implements `AgentModel` (`next({ messages, tools, plugins?, signal })` → `{ text?, toolCalls? }`; `plugins` are the agent plugins of the moment, whose instructions and skills it gives the model as it sees fit) and is given to `createSystemAgents({ model })` or `start({ model })`.
 
+### The proxy model
+
+`createProxyModel({ url, fetch? })` is the model of a provider reached through a model proxy (statewalker-root#272): each step is posted to `url` as JSON `{ messages, tools }`, with no credential (no `authorization` header, `credentials: "omit"`), and the turn's signal, so closing the session aborts it. The proxy, on the host's side, holds the provider's key and adds it; it answers the step, `{ text?, toolCalls? }`, which is checked before the session uses it (anything else fails the turn), or an error `{ error }` reported by its message. So the key is in no session, tool call, event or message. apps/assistant's `model-proxy` fragment is such a proxy: its server half gets the key from the vault as an env binding.
+
 ### The points
 
 - **`agent-plugins`** (agent aspect): `{ name, description?, instructions?, skills?: [{ name, description?, instructions }], agents?: [{ name, description?, instructions?, mode? }] }`, closed. A fragment carries a plugin in its own `fragment.agent.jsonc` (its `fragment.jsonc` lists the `agent` aspect); it is live while the fragment is resolved and system.agents' agent aspect is active, so it joins every session when the fragment is installed or enabled and leaves when it is disabled or removed (statewalker-root#271). `plugins()` gives them as `AgentPlugin` (`id` is `<fragment-id>/<name>`), and every model step gets them (`ModelRequest.plugins`). Plugins are data: nothing a plugin declares runs code or widens a session's tools, which stay the agent-exposed commands under the gate. The consent screen lists a fragment's plugins before it is installed (system.fragments).
@@ -175,12 +180,13 @@ The harness packages (`ai-sessions`, `ai-definitions`, `ai-access`) are not on n
 | The user's policy decides | Every call carries the session's capability, so it goes through system.security's gate: Block refuses, Ask suspends. | `sessions.test.ts` "the user's policy"; the assistant's e2e |
 | Least authority per step | The capability grants only the tools offered at that step, and is revoked after it. | `sessions.test.ts` "each step's capability grants only the tools offered then" |
 | An approval is never missed | It is raised as a dialog and a notification at once; dismissing one keeps the other; dismissing both denies it. | `approvals.test.ts` |
+| Agents never get the provider's key | The proxy model sends no credential; the proxy holds the key and cuts it out of what it answers. No tool reads secrets. | `proxy-model.test.ts`; the assistant's `model-proxy.test.ts` and `vault-key.e2e.test.ts` |
 | Plugins and context add no authority | A plugin is data given to the model; the tools stay the agent-exposed commands. A view's state is read only through `get-context`, a read tool under the policy. | `plugins.test.ts`, `context.test.ts` "runs no view code and sends nothing to the model unless asked" |
 | No authority left behind | Closing a session or deactivating the fragment revokes its capability and refuses its waiting calls. | `sessions.test.ts` "a capability lives for one turn", "the fragment's lifecycle" |
 | An agent's question injects no code | `ask-user`'s surface goes through system.a2ui's strict validation as an agent's surface; a refused one is not shown; its events run as the agent | `ask-user.test.ts` "refuses an agent surface with an unknown component or raw HTML"; the assistant's `surfaces.e2e.test.ts` |
 | A question never waits unseen | Without a view following the questions, `ask-user` answers `unavailable`; closing the session or deactivating withdraws it | `ask-user.test.ts` "headless …", "closing the session withdraws …", "deactivating …" |
 
-**Not covered yet:** agents never get secret values (statewalker-root#272 puts the model's key behind a proxy; no tool here reads secrets); the policy and the sessions live in memory; sessions run in the page, so a reload ends them; tool outputs are given to the model as they come, unredacted.
+**Not covered yet:** the policy and the sessions live in memory; sessions run in the page, so a reload ends them; tool outputs are given to the model as they come, unredacted.
 
 ### Dependencies
 

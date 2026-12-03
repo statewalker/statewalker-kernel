@@ -1,0 +1,24 @@
+// The client aspect of model-proxy: the provider's key and endpoint, on system.profile's `secrets`
+// point (entered in the vault, given to the server half as the env bindings MODEL_API_KEY and
+// MODEL_ENDPOINT, statewalker/statewalker-root#265). No code: the server half does the work.
+{
+  "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
+  "extensions": [
+    {
+      "point": "secrets",
+      "data": {
+        "name": "MODEL_API_KEY",
+        "title": "Model provider key",
+        "description": "Sent by the model proxy to the provider (Authorization: Bearer); agents never see it."
+      }
+    },
+    {
+      "point": "secrets",
+      "data": {
+        "name": "MODEL_ENDPOINT",
+        "title": "Model provider endpoint",
+        "description": "The URL the model proxy posts each step to. Kept with the key, so no agent can send the key elsewhere."
+      }
+    }
+  ]
+}

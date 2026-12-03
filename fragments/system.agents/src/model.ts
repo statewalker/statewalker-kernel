@@ -107,3 +107,72 @@ export function createFakeModel(): AgentModel {
     },
   };
 }
+
+export interface ProxyModelOptions {
+  /** The model proxy's endpoint: it takes a `ModelRequest`'s messages and tools, answers a step. */
+  readonly url: string;
+  /** How to reach it (the host's: a server half's `fetch`); the global `fetch` by default. */
+  readonly fetch?: (request: Request) => Promise<Response>;
+  /** The model's id in the session; `proxy` by default. */
+  readonly id?: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** `value` as a model step, or undefined when it is not one. */
+function stepOf(value: unknown): ModelStep | undefined {
+  if (!isRecord(value)) return undefined;
+  const { text, toolCalls } = value;
+  if (text !== undefined && typeof text !== "string") return undefined;
+  if (toolCalls !== undefined) {
+    if (!Array.isArray(toolCalls)) return undefined;
+    for (const call of toolCalls)
+      if (!isRecord(call) || typeof call.id !== "string" || typeof call.name !== "string")
+        return undefined;
+  }
+  return {
+    ...(text !== undefined ? { text } : {}),
+    ...(toolCalls !== undefined
+      ? {
+          toolCalls: (toolCalls as Record<string, unknown>[]).map((call) => ({
+            id: call.id as string,
+            name: call.name as string,
+            input: call.input ?? {},
+          })),
+        }
+      : {}),
+  };
+}
+
+/**
+ * A model behind a model proxy (statewalker-root#272): each step is posted, as JSON
+ * `{ messages, tools }`, to the proxy, which calls the provider with the user's key and answers
+ * `{ text?, toolCalls? }`. The model carries no credential (no header, no cookies): the key stays
+ * on the proxy's side, so the session, its tools and its events never hold it.
+ */
+export function createProxyModel(options: ProxyModelOptions): AgentModel {
+  const call = options.fetch ?? ((request: Request) => fetch(request));
+  return {
+    id: options.id ?? "proxy",
+    async next({ messages, tools, signal }) {
+      const response = await call(
+        new Request(options.url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ messages, tools }),
+          credentials: "omit",
+          ...(signal ? { signal } : {}),
+        }),
+      );
+      const body: unknown = await response.json().catch(() => undefined);
+      if (!response.ok) {
+        const error = isRecord(body) && typeof body.error === "string" ? body.error : undefined;
+        throw new Error(`the model proxy: ${error ?? `answered ${response.status}`}`);
+      }
+      const step = stepOf(body);
+      if (!step) throw new Error("the model proxy's answer is not a model step");
+      return step;
+    },
+  };
+}
