@@ -636,6 +636,41 @@ describe("upgrades and rollbacks (statewalker-root#262)", () => {
     expect(versionOf(kernel)).toBe("1.0.0");
   });
 
+  it("asks the host about the upgrade's own migrations: one it cannot apply is refused, others pass", async () => {
+    const { kernel, platform } = await start([V1]);
+    const asked: { version: string; tags: string[] }[] = [];
+    const manager = createFragmentManager({
+      kernel,
+      platform,
+      // A host that applies new classes only (celld): a rename is refused.
+      upgradeRefusal: (_fragment, target) => {
+        if (!target) return undefined;
+        asked.push({ version: target.version, tags: target.migrations.map((m) => m.tag) });
+        const renames = target.migrations.filter((m) => m.renamed_classes?.length);
+        return renames.length
+          ? `this host cannot rename classes (${renames.map((m) => m.tag).join(", ")})`
+          : undefined;
+      },
+    });
+    const minor = await manager.inspectUpgrade(ID, V11, { source: "catalog" });
+    expect(minor.installable).toBe(true);
+    const major = await manager.inspectUpgrade(ID, V3, { source: "catalog" });
+    expect(major.refusals).toEqual([
+      expect.objectContaining({
+        code: "host-refuses",
+        message: "this host cannot rename classes (v2)",
+      }),
+    ]);
+    // Only the migrations the installed version lacks.
+    expect(asked).toEqual([
+      { version: "1.1.0", tags: [] },
+      { version: "3.0.0", tags: ["v2", "v3"] },
+    ]);
+    await expect(manager.upgrade(major)).rejects.toThrow(/cannot rename classes/);
+    await manager.upgrade(minor);
+    expect(versionOf(kernel)).toBe("1.1.0");
+  });
+
   it("upgrades, and rolls back before any migration ran", async () => {
     const { kernel, platform } = await start([V1]);
     const manager = createFragmentManager({ kernel, platform });

@@ -111,6 +111,24 @@ function checkMigration(id: string, migration: ClassMigration, unsupported: read
     throw new Error(`${id}: migration ${migration.tag} did not apply: ${failed.join("; ")}`);
 }
 
+/**
+ * Each migration using a key `allowed` lacks, as `<tag> (<key>, …)`; none when `allowed` is
+ * undefined. The launch says the same (scripts/dev-migrations.mjs).
+ */
+function unsupportedMigrations(
+  migrations: readonly ClassMigration[],
+  allowed: readonly string[] | undefined,
+): string[] {
+  if (!allowed) return [];
+  return migrations.flatMap((migration) => {
+    const keys = Object.entries(migration)
+      .filter(([key, value]) => key !== "tag" && Array.isArray(value) && value.length > 0)
+      .map(([key]) => key)
+      .filter((key) => !allowed.includes(key));
+    return keys.length ? [`${migration.tag} (${keys.join(", ")})`] : [];
+  });
+}
+
 /** The server's kernel, once boot has it: the versions its fragments are installed at. */
 let serverKernel: Kernel | undefined;
 
@@ -149,14 +167,20 @@ async function swapServerHalf(id: string): Promise<readonly string[]> {
 const platform = await boot({
   base,
   // Who cannot run another version of a server half (statewalker-root#262): the host of a fragment
-  // placed elsewhere is that host, and wrangler and celld run one version of each.
-  upgradeRefusal: (fragment) => {
+  // placed elsewhere is that host, a server running one version of each, and a runtime that cannot
+  // apply the version's class migrations (celld, #543).
+  upgradeRefusal: (fragment, target) => {
     if (!fragment.manifest.aspects.server || launch.fragments === "none") return undefined;
     const home = placement.routeOf(fragment.id);
     if (home !== "local")
       return `${fragment.id} runs on another host (${home}): move it back here to upgrade or roll it back`;
     if (launch.fragments === "server" && !launch.versions)
       return `this host runs one version of each server half: it cannot run another version of ${fragment.id}`;
+    // A migration the host's runtime cannot apply (celld: no class renames or deletions, #543).
+    const allowed = launch.fragments === "server" ? launch.classMigrations : undefined;
+    const refused = target ? unsupportedMigrations(target.migrations, allowed) : [];
+    if (allowed && refused.length)
+      return `this host applies ${allowed.join(", ")} migrations only: ${fragment.id} ${target?.version} brings ${refused.join(", ")}`;
     return undefined;
   },
   locale: navigator.language,

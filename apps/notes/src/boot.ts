@@ -67,6 +67,7 @@ import {
   type FragmentManager,
   SYSTEM_FRAGMENTS_ID,
   systemFragmentsArchive,
+  type UpgradeTarget,
 } from "@statewalker/system.fragments";
 import {
   createSystemHost,
@@ -253,7 +254,10 @@ export interface BootOptions {
    * Why this host cannot upgrade or roll back `fragment` (statewalker/statewalker-root#262): one
    * that cannot run another version of its server half. Undefined: it can.
    */
-  readonly upgradeRefusal?: (fragment: InstalledFragment) => string | undefined;
+  readonly upgradeRefusal?: (
+    fragment: InstalledFragment,
+    target?: UpgradeTarget,
+  ) => string | undefined;
   /**
    * One migration of an upgrade of a fragment with a server half (statewalker-root#262), its new
    * archive swapped in: the server half made to run that archive where the launch configuration runs

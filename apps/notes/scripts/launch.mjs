@@ -13,6 +13,10 @@
 //             --dry-run`), the binary at CELLD_BIN, else ~/.cache/celld/celld
 //             (statewalker/statewalker-root#279).
 //
+// Each server configuration runs the version of a server half an upgrade or a rollback swapped in
+// (`POST /_launch/fragments/<id>/version`, statewalker/statewalker-root#262 and #543), its data
+// kept; wrangler and celld apply its class migrations as scripts/dev-migrations.mjs says.
+//
 //   node scripts/launch.mjs <browser|node|wrangler|celld> [--port 4173] [--data <dir>] [--peer-id <id>]
 //
 // Discovery and the endpoints (statewalker/statewalker-root#260), on `node` and `wrangler` here (on
@@ -46,6 +50,11 @@ import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { APP_NAME, APP_PACKAGE, APP_ROOT } from "./app-root.mjs";
+import {
+  planWranglerMigrations,
+  RUNTIME_MIGRATIONS,
+  unsupportedMigrations,
+} from "./dev-migrations.mjs";
 import { answerPlacement, placementOf, readPlacementRecord } from "./placement.mjs";
 import { serveStatic } from "./static-server.mjs";
 import { bridgeUpgrade } from "./ws-bridge.mjs";
@@ -278,20 +287,6 @@ function removeDataOf(request) {
   }
 }
 
-/** `run(id)`, one call at a time per id: a call waits for the one before it, whatever its end. */
-function oneAtATime(run) {
-  const last = new Map();
-  return (id) => {
-    const next = (last.get(id) ?? Promise.resolve()).then(() => run(id));
-    const settled = next.catch(() => {});
-    last.set(id, settled);
-    void settled.then(() => {
-      if (last.get(id) === settled) last.delete(id);
-    });
-    return next;
-  };
-}
-
 /** `run()` for an id, one at a time per id, whatever each one's end. */
 function oneAtATimeRun() {
   const last = new Map();
@@ -341,14 +336,33 @@ function versionDirs({ dir, version }) {
   return dirs;
 }
 
-/** The migration tags of the server half in `dir` (its wrangler.jsonc's `migrations`). */
+/** The server half in `dir`'s wrangler.jsonc, or undefined. */
+function wranglerConfig(dir) {
+  if (!dir || !existsSync(join(dir, "wrangler.jsonc"))) return undefined;
+  return parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).value;
+}
+
+/** The class migrations of the server half in `dir` (its wrangler.jsonc's `migrations`). */
+function classMigrations(dir) {
+  const migrations = wranglerConfig(dir)?.migrations;
+  return Array.isArray(migrations) ? migrations.filter((m) => m && typeof m.tag === "string") : [];
+}
+
+/** The migration tags of the server half in `dir`. */
 function migrationTags(dir) {
-  if (!dir || !existsSync(join(dir, "wrangler.jsonc"))) return [];
-  const migrations = parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).value
-    ?.migrations;
-  return Array.isArray(migrations)
-    ? migrations.map((m) => m?.tag).filter((t) => typeof t === "string")
-    : [];
+  return classMigrations(dir).map((m) => m.tag);
+}
+
+/** The refusal of running `dir` over data migrated by `currentDir`'s migrations, or undefined. */
+function lackingRefusal(currentDir, dir, version, current) {
+  const lacking = migrationTags(currentDir).filter((tag) => !migrationTags(dir).includes(tag));
+  if (!lacking.length) return undefined;
+  return Object.assign(
+    new Error(
+      `its data has had the migrations ${lacking.join(", ")}, which ${version} lacks: this host keeps running ${current}`,
+    ),
+    { status: 409 },
+  );
 }
 
 /** The version each server half runs, as the host last swapped it (`<data>/versions.json`). */
@@ -873,16 +887,8 @@ export async function launch(mode, options = {}) {
         // The running version's migrations have run on the data (CellB applies them as it loads
         // it): a version lacking one of them would run over data migrated past it, which is a
         // rollback after migrations. Refused, whoever asks (a stale page, another device's profile).
-        const lacking = migrationTags(dirs.get(id)).filter(
-          (tag) => !migrationTags(dir).includes(tag),
-        );
-        if (lacking.length)
-          throw Object.assign(
-            new Error(
-              `its data has had the migrations ${lacking.join(", ")}, which ${version} lacks: this host keeps running ${current}`,
-            ),
-            { status: 409 },
-          );
+        const lacking = lackingRefusal(dirs.get(id), dir, version, current);
+        if (lacking) throw lacking;
         const disabled = host.state(id) === "disabled";
         await host.remove(id);
         dirs.set(id, dir);
@@ -1013,30 +1019,114 @@ export async function launch(mode, options = {}) {
     /** What every forwarded request carries, and the Workers take nothing without. */
     const secret = randomUUID();
     const fragments = new Map(serverFragments().map((f) => [f.id, f]));
-    // One at a time per fragment: two at once would each start a wrangler dev on the same
-    // state, the first left running unreachable.
-    const removeData = oneAtATime(async (id) => {
+    // The versions each server half can run (statewalker-root#543), and the one it runs: as the
+    // last swap left it, kept with the state so a restart runs the version its data was migrated to.
+    const versions = new Map([...fragments.values()].map((f) => [f.id, versionDirs(f)]));
+    const running = new Map(Object.entries(readVersions(state)));
+    for (const [id, version] of running) if (!versions.get(id)?.has(version)) running.delete(id);
+    const saveVersions = () => {
+      mkdirSync(state, { recursive: true });
+      writeFileSync(join(state, "versions.json"), JSON.stringify(Object.fromEntries(running)));
+    };
+    const versionOf = (id) => running.get(id) ?? fragments.get(id)?.version;
+    const dirOf = (id) => versions.get(id)?.get(versionOf(id)) ?? fragments.get(id)?.dir;
+    const start = async (id, dir = dirOf(id)) =>
+      workers.set(id, await devServer({ id, dir }, { persistTo: state, secret }));
+    const stop = async (id) => {
       await workers.get(id)?.close();
       workers.delete(id);
-      rmSync(join(state, id), { recursive: true, force: true });
-      workers.set(id, await devServer(fragments.get(id), { persistTo: state, secret }));
-    });
+    };
+    // One at a time per fragment: two at once would each start a dev server on the same state,
+    // the first left running unreachable.
+    const serial = oneAtATimeRun();
+    // Removed with its data, a server half starts again empty, at the version this host offers.
+    const removeData = (id) =>
+      serial(id, async () => {
+        await stop(id);
+        rmSync(join(state, id), { recursive: true, force: true });
+        if (running.delete(id)) saveVersions();
+        await start(id);
+      });
+    // Another version swapped in, its data kept (statewalker-root#543): its dev server stopped, the
+    // migrations the data lacks applied as this runtime allows, and the version started on it.
+    const swap = (id, version) =>
+      serial(id, async () => {
+        const dir = versions.get(id)?.get(version);
+        if (!dir) throw Object.assign(new Error(`this host does not offer it`), { status: 404 });
+        // A server half this host does not run is left alone.
+        if (!workers.has(id)) return { version, unsupported: [] };
+        const current = versionOf(id);
+        if (current === version) return { version, unsupported: [] };
+        const currentDir = dirOf(id);
+        const lacking = lackingRefusal(currentDir, dir, version, current);
+        if (lacking) throw lacking;
+        const known = new Set(migrationTags(currentDir));
+        const pending = classMigrations(dir).filter((m) => !known.has(m.tag));
+        const allowed = RUNTIME_MIGRATIONS[mode];
+        const refused = unsupportedMigrations(pending, allowed);
+        if (refused.length)
+          throw Object.assign(
+            new Error(
+              `this host applies ${allowed?.join(", ")} migrations only: ${version} brings ${refused.join(", ")}; it keeps running ${current}`,
+            ),
+            { status: 409 },
+          );
+        const plan =
+          mode === "wrangler" && pending.length
+            ? planWranglerMigrations({
+                doDir: join(state, id, "v3", "do"),
+                script: wranglerConfig(currentDir)?.name ?? "",
+                names: [id],
+                migrations: pending,
+              })
+            : undefined;
+        if (plan?.refusal)
+          throw Object.assign(new Error(`${plan.refusal}; it keeps running ${current}`), {
+            status: 409,
+          });
+        await stop(id);
+        let migrated = false;
+        try {
+          plan?.apply();
+          migrated = pending.length > 0;
+          running.set(id, version);
+          saveVersions();
+          await start(id, dir);
+        } catch (error) {
+          // Its data untouched, the version it ran starts again; migrated, it stays stopped.
+          if (!migrated) {
+            running.set(id, current);
+            saveVersions();
+            await start(id, currentDir).catch(() => {});
+          }
+          throw error;
+        }
+        return { version, unsupported: [] };
+      });
     const stopWorkers = async () => {
       for (const w of workers.values()) await w.close();
     };
     let server;
     const relay = createRelay();
     try {
-      for (const fragment of fragments.values())
-        workers.set(fragment.id, await devServer(fragment, { persistTo: state, secret }));
+      for (const id of fragments.keys()) await start(id);
       server = await serveStatic(DIST, port, {
-        launch: { fragments: "server", ...(peerId ? { peerId } : {}) },
+        launch: {
+          fragments: "server",
+          // It runs the version of a server half an upgrade or a rollback swaps in (#543), with
+          // the class migrations its runtime applies (celld: new SQLite classes only).
+          versions: true,
+          ...(RUNTIME_MIGRATIONS[mode] ? { classMigrations: RUNTIME_MIGRATIONS[mode] } : {}),
+          ...(peerId ? { peerId } : {}),
+        },
         handle: async (request) => {
           const endpoint = await answerEndpoints(request, { mode, peerId, relay, bindings: [] });
           if (endpoint) return endpoint;
           const removing = removeDataOf(request);
           if (removing !== undefined)
             return answerRemoveData(request, removing, (id) => fragments.has(id), removeData);
+          const swapping = versionRequestOf(request);
+          if (swapping !== undefined) return answerVersion(request, swapping, swap);
           const url = new URL(request.url);
           const target = fragmentOf(url.pathname, peerId);
           if (!target) return undefined;
@@ -1084,6 +1174,9 @@ export async function launch(mode, options = {}) {
       url: server.url,
       /** Each server half's own dev server address (for tests: it answers this server only). */
       workerBases: () => new Map([...workers].map(([id, w]) => [id, w.base])),
+      removeData,
+      // The launch applies the class migrations itself, or refuses the version (dev-migrations.mjs).
+      unsupported: () => [],
       async setEnabled(id, on) {
         if (!fragments.has(id)) throw new Error(`no fragment "${id}" on this host`);
         if (on) disabled.delete(id);

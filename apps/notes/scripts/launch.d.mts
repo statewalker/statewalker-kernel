@@ -17,11 +17,14 @@ export interface Launched {
    */
   readonly setEnabled?: (id: string, on: boolean) => Promise<void>;
   /**
-   * "Remove with data" of a server half on this host (node): its DO data deleted, and the server
-   * half started again empty, at the version the host offers.
+   * "Remove with data" of a server half on this host (node, wrangler, celld): its DO data deleted,
+   * and the server half started again empty, at the version the host offers.
    */
   readonly removeData?: (id: string) => Promise<void>;
-  /** What CellB could not apply when it last loaded a server half, a migration among them (node). */
+  /**
+   * What the host could not apply when it last loaded a server half, a migration among them (node:
+   * CellB's lines; wrangler and celld apply them or refuse the version, so none).
+   */
   readonly unsupported?: (id: string) => readonly string[];
   close(): Promise<void>;
 }
