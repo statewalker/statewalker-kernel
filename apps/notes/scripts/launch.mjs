@@ -306,6 +306,72 @@ function oneAtATimeRun() {
   };
 }
 
+/**
+ * `POST /_launch/fragments/<id>/version` `{ version }`: run that version of a fragment's server half
+ * on this host (statewalker/statewalker-root#262), the shell's `serverHalf` in the `node`
+ * configuration: what an upgrade or a rollback swapped in. Its data is kept, and CellB applies the
+ * migrations of its wrangler.jsonc the data has not had, once per tag. Answers
+ * `{ version, unsupported }`: what CellB could not apply, a migration among them.
+ */
+const SWAP_VERSION = /^\/_launch\/fragments\/([^/]+)\/version$/;
+
+/** The fragment a version request names, or undefined for any other request. */
+function versionRequestOf(request) {
+  const match = SWAP_VERSION.exec(new URL(request.url).pathname);
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The versions of a fragment's server half a server host can run: its folder's, and each of its
+ * `upgrades/<version>/` (a wrangler.jsonc whose `main` is the fragment's code).
+ */
+function versionDirs({ dir, version }) {
+  const dirs = new Map([[version, dir]]);
+  const upgrades = join(dir, "upgrades");
+  if (existsSync(upgrades))
+    for (const folder of readdirSync(upgrades, { withFileTypes: true }))
+      if (folder.isDirectory() && existsSync(join(upgrades, folder.name, "wrangler.jsonc")))
+        dirs.set(folder.name, join(upgrades, folder.name));
+  return dirs;
+}
+
+/** The version each server half runs, as the host last swapped it (`<data>/versions.json`). */
+function readVersions(data) {
+  if (data === undefined || !existsSync(join(data, "versions.json"))) return {};
+  try {
+    return JSON.parse(readFileSync(join(data, "versions.json"), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+/** Runs a version request with `swap(id, version)`, as the app's own pages may ask it. */
+async function answerVersion(request, id, swap, allowed = NO_ORIGINS) {
+  if (fromElsewhere(request, allowed)) return refusedElsewhere();
+  if (request.method !== "POST")
+    return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
+  if (simplePost(request)) return refusedSimple();
+  const version = (await request.json().catch(() => ({})))?.version;
+  if (typeof version !== "string")
+    return new Response("the body names no version", {
+      status: 400,
+      headers: { "content-type": "text/plain" },
+    });
+  try {
+    return Response.json(await swap(id, version));
+  } catch (error) {
+    return new Response(`${id} ${version}: ${error?.message ?? error}`, {
+      status: error?.status ?? 500,
+      headers: { "content-type": "text/plain" },
+    });
+  }
+}
+
 /** Runs a "remove with data" request with `remove(id)`, as the app's own pages may ask it. */
 async function answerRemoveData(request, id, known, remove, allowed = NO_ORIGINS) {
   if (fromElsewhere(request, allowed)) return refusedElsewhere();
@@ -744,14 +810,62 @@ export async function launch(mode, options = {}) {
       ]),
     );
     const dirs = new Map([...offered].map(([id, { dir }]) => [id, dir]));
-    // Removed with its data, a server half comes back empty: the host serves every app fragment.
-    // One at a time per fragment (a second add of the same id would be refused).
-    const removeData = oneAtATime(async (id) => {
-      await host.remove(id, { withData: true });
-      await host.add(id, dirs.get(id));
-    });
-    // Placement steps, one at a time per fragment, after any removal of it.
+    // The versions each server half can run (statewalker-root#262), and the one it runs: as the
+    // last swap left it, kept with the data so a restart runs the version its data was migrated to.
+    const versions = new Map(
+      serverFragments().map((f) => [
+        f.id,
+        versionDirs(offered.has(f.id) ? { ...f, ...offered.get(f.id) } : f),
+      ]),
+    );
+    const running = new Map(Object.entries(readVersions(data)));
+    const saveVersions = () => {
+      if (data === undefined) return;
+      mkdirSync(data, { recursive: true });
+      writeFileSync(join(data, "versions.json"), JSON.stringify(Object.fromEntries(running)));
+    };
+    for (const [id, version] of running) {
+      const dir = versions.get(id)?.get(version);
+      if (dir) dirs.set(id, dir);
+      else running.delete(id);
+    }
+    /** What CellB could not apply when it last loaded each server half. */
+    const unsupported = new Map();
+    const add = async (id) => {
+      const added = await host.add(id, /** @type {string} */ (dirs.get(id)));
+      unsupported.set(id, added.unsupported);
+      if (added.unsupported.length)
+        console.warn(`${id}: unsupported: ${added.unsupported.join("; ")}`);
+      return added;
+    };
+    // Removed with its data, a server half comes back empty: the host serves every app fragment,
+    // at the version it offers. One at a time per fragment (a second add of the same id would be
+    // refused).
     const serial = oneAtATimeRun();
+    const removeData = (id) =>
+      serial(id, async () => {
+        await host.remove(id, { withData: true });
+        if (running.delete(id)) saveVersions();
+        dirs.set(id, offered.get(id)?.dir);
+        await add(id);
+      });
+    // Another version swapped in, its data kept: removed, then added from that version's folder.
+    const swap = (id, version) =>
+      serial(id, async () => {
+        const dir = versions.get(id)?.get(version);
+        if (!dir) throw Object.assign(new Error(`this host does not offer it`), { status: 404 });
+        const current = running.get(id) ?? offered.get(id)?.version;
+        if (current === version && host.state(id) !== undefined)
+          return { version, unsupported: unsupported.get(id) ?? [] };
+        const disabled = host.state(id) === "disabled";
+        if (host.state(id) !== undefined) await host.remove(id);
+        dirs.set(id, dir);
+        running.set(id, version);
+        saveVersions();
+        const added = await add(id);
+        if (disabled) await host.disable(id);
+        return { version, unsupported: added.unsupported };
+      });
     // What runs from the start, as placement left it (scripts/placement.mjs): the fragments moved
     // here too, not those moved away for good, nor data handed over to another host (it waits,
     // not running, for a confirm or a rollback).
@@ -767,9 +881,7 @@ export async function launch(mode, options = {}) {
         console.warn(`${id}: its data here was handed over to another host: not started`);
         continue;
       }
-      const added = await host.add(id, /** @type {string} */ (dirs.get(id)));
-      if (added.unsupported.length)
-        console.warn(`${id}: unsupported: ${added.unsupported.join("; ")}`);
+      await add(id);
     }
     // host-jobs (statewalker-root#411): this host runs the scripts fragments ship, as jobs of its
     // task queue, and offers the binding (launch.json) so the kernel installs such fragments.
@@ -789,6 +901,8 @@ export async function launch(mode, options = {}) {
     const server = await serveStatic(DIST, port, {
       launch: {
         fragments: "server",
+        // It runs the version of a server half an upgrade or a rollback swaps in (#262).
+        versions: true,
         ...(peerId ? { peerId } : {}),
         ...(jobs ? { bindings: ["host-jobs"] } : {}),
       },
@@ -821,6 +935,9 @@ export async function launch(mode, options = {}) {
             await answerRemoveData(request, removing, (id) => dirs.has(id), removeData, allowed),
             origin,
           );
+        const swapping = versionRequestOf(request);
+        if (swapping !== undefined)
+          return withCors(await answerVersion(request, swapping, swap, allowed), origin);
         const placement = placementOf(request);
         if (placement) {
           if (simplePost(request)) return refusedSimple();
@@ -847,6 +964,8 @@ export async function launch(mode, options = {}) {
       url: server.url,
       host,
       setEnabled: (id, on) => (on ? host.enable(id) : host.disable(id)),
+      removeData,
+      unsupported: (id) => unsupported.get(id) ?? [],
       async close() {
         relay.close();
         await server.close();

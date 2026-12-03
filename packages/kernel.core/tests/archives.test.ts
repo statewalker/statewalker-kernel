@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { archiveHash, createMemoryArchiveStore, installedFragmentsSlot } from "../src/index.js";
+import {
+  archiveHash,
+  createMemoryArchiveStore,
+  createMemoryProfile,
+  createProfileArchiveStore,
+  installedFragmentsSlot,
+  profileArchiveKey,
+} from "../src/index.js";
 import { archive, fragment, newKernel } from "./helpers.js";
 
 describe("the content-addressed archive store", () => {
@@ -42,5 +49,19 @@ describe("the content-addressed archive store", () => {
     files["fragment.jsonc"] = "changed";
     expect(await archives.get(hash)).toEqual({ "fragment.jsonc": "{}" });
     await expect(archives.put(hash, { "fragment.jsonc": "other" })).rejects.toThrow(/hash/);
+  });
+
+  it("can live in the profile, under `archives/<hash>`, so a host's next start reads it back", async () => {
+    const profile = createMemoryProfile();
+    const files = archive(fragment("org.example.a"));
+    const hash = await archiveHash(files);
+    await createProfileArchiveStore(profile).put(hash, files);
+    expect(await profile.get(profileArchiveKey(hash))).toEqual(files);
+    // Another store over the same profile (the next start) reads it.
+    expect(await createProfileArchiveStore(profile).get(hash)).toEqual(files);
+    expect(await createProfileArchiveStore(profile).get("sha256:00")).toBeUndefined();
+    await expect(
+      createProfileArchiveStore(profile).put(hash, { "fragment.jsonc": "other" }),
+    ).rejects.toThrow(/hash/);
   });
 });

@@ -16,8 +16,8 @@ pnpm add @statewalker/kernel.core
 
 | Import | Provides |
 | --- | --- |
-| `createKernel`, `Kernel`, `KernelOptions`, `RemoveOptions`, `UpgradeOptions`, `PlatformInfo`, `AspectActivator`, `ActivationContext` | The kernel: `start`, `install`, `check` (the refusals an install would raise, installing nothing), `enable`, `disable`, `dependentsOf`, `remove`, `activate`, `retry`, `deactivate`, `upgrade`, `rollback`, `stop`. |
-| `ArchiveStore`, `createMemoryArchiveStore`, `archiveHash` | The host's content-addressed store of installed archives, and the hash naming each archive. |
+| `createKernel`, `Kernel`, `KernelOptions`, `RemoveOptions`, `UpgradeOptions`, `PlatformInfo`, `AspectActivator`, `ActivationContext` | The kernel: `start`, `install`, `check` (the refusals an install would raise, installing nothing), `enable`, `disable`, `dependentsOf`, `remove`, `activate`, `retry`, `deactivate`, `upgrade`, `rollback`, `upgradeOf` (the last upgrade the profile records: what a rollback goes back to, and the migrations that forbid it), `checkUpgrade` (the refusals an upgrade would raise, upgrading nothing), `stop`. |
+| `ArchiveStore`, `createMemoryArchiveStore`, `createProfileArchiveStore`, `profileArchiveKey`, `archiveHash` | The host's content-addressed store of installed archives (in memory, or in the user's profile under `archives/<hash>`, read back on the host's next start), and the hash naming each archive. |
 | `KernelProfile`, `createMemoryProfile`, `FragmentRecord`, `ArchiveRef`, `fragmentRecordKey`, `MigrationState`, `appliedMigrationsKey` | What the kernel records in the user's profile: each fragment's version, archive, enabled state and last upgrade, and the migrations of its data (applied, started, failed). |
 | `ClassMigration`, `readMigrations` | The Durable Object class migrations of a server half's `wrangler.jsonc`. |
 | `OwnedExtensionPoints`, `Extension`, `ExtensionChange`, `ExtensionListener`, `extensionPointId` | What a point's owner reads: its points, their extensions, the changes. |
@@ -209,6 +209,7 @@ An install is a list of archives, accepted or refused as a whole. A `FragmentIns
 - `pending-migrations`: a reinstall over data kept from an earlier install, whose archive brings migration tags that data has not had;
 - `data-too-new`: an install or an upgrade whose archive lacks migration tags the fragment's data has had (or may have had: started, failed), so its code would run on data migrated past it;
 - `not-an-upgrade` (upgrades only): an archive of another fragment, or of a version not later than the installed one.
+- `host-refuses`: never raised by the kernel; a host's own refusal of a step for a fragment, listed with the kernel's (system.fragments lists one for a host that cannot run another version of a server half).
 
 ### Lifecycle as slot membership
 
@@ -229,7 +230,7 @@ Each state is a keyed slot, and a fragment is in every slot whose state it has r
 
 **The profile.** The kernel stays storage-free: it writes JSON values to the host's `KernelProfile` (get, set, delete by key), which `system.profile` keeps with the user's settings.
 
-- `fragments/<id>` (`fragmentRecordKey`) holds a `FragmentRecord`: `version`, `archive`, `enabled`, and after an upgrade `upgrade: { from: { version, archive }, migrations }`, the archive it replaced and the tags it ran. Written on install (enabled `false`, except that a disableable core fragment keeps the user's choice, on by default), enable, disable, upgrade and rollback; deleted on removal.
+- `fragments/<id>` (`fragmentRecordKey`) holds a `FragmentRecord`: `version`, `archive`, `enabled`, and after an upgrade `upgrade: { from: { version, archive }, migrations }`, the archive it replaced and the tags it ran (`upgradeOf(id)` reads it). Written on install (enabled `false`, except that a disableable core fragment keeps the user's choice, on by default), enable, disable, upgrade and rollback; deleted on removal. An install of the archive the record names (a host's next start) keeps its `upgrade`, so the fragment can still be rolled back; an install of another archive drops it.
 - `migrations/<id>` (`appliedMigrationsKey`) holds the fragment's data's `MigrationState`: `{ applied, started?, failed? }`, the tags applied in order, a tag started whose end was never recorded, and a tag whose migration threw. It describes the data, so a removal keeps it unless the data goes too (`withData`), and then only once `removeData` has succeeded.
 
 The kernel records the profile but does not restore from it: a host reinstalls the recorded archives from its store on start.

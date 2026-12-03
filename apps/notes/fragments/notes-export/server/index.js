@@ -1,8 +1,10 @@
 // The server half of the notes-export fragment (statewalker/statewalker-root#261): its fragment DO
 // keeps every export of the notes in SQLite.
 //
-//   GET  /exports                  → 200 { exports: [{ id, count, text, at }] }, oldest first
-//   POST /exports { notes, call? } → 201 { id, count, text, at, signature? }  (notes: [{ text }]);
+//   GET  /exports                  → 200 { version, exports: [{ id, count, text, at, version }] },
+//                                    oldest first; `version`: the fragment's version this server
+//                                    half runs, and the one each export was made by
+//   POST /exports { notes, call? } → 201 { id, count, text, at, version, signature? }  (notes: [{ text }]);
 //                                    with `call` (a task's callId) an export already made for it is
 //                                    answered again (200), not made twice: a task runs at least once
 //
@@ -13,6 +15,11 @@
 // The fragment hosts route `/fragments/org.statewalker.notes-export/<path>` to the object at
 // `idFromName("org.statewalker.notes-export")`; the Worker's own fetch does the same under
 // `wrangler dev`.
+//
+// Every version of notes-export (statewalker/statewalker-root#262: `upgrades/` beside this folder)
+// runs this code. Its `wrangler.jsonc` says which: `FRAGMENT_VERSION`, and the class its `FRAGMENT`
+// binding names, as its migrations leave it (ExportsFragment, renamed ExportsArchive by v2, deleted
+// with its exports by v3, which creates ExportsLedger). The three names are this one class.
 import { DurableObject } from "cloudflare:workers";
 
 const ID = "org.statewalker.notes-export";
@@ -67,6 +74,10 @@ export class ExportsFragment extends DurableObject {
     ctx.storage.sql.exec(
       "CREATE UNIQUE INDEX IF NOT EXISTS exports_call ON exports (call) WHERE call IS NOT NULL",
     );
+    // The version an export was made by came with 0.2.0 the same way: null for earlier ones.
+    if (!columns.some((c) => c.name === "version"))
+      ctx.storage.sql.exec("ALTER TABLE exports ADD COLUMN version TEXT");
+    this.version = String(env.FRAGMENT_VERSION ?? "0.1.0");
   }
 
   async fetch(request) {
@@ -74,9 +85,9 @@ export class ExportsFragment extends DurableObject {
     if (pathname !== "/exports") return json({ error: "not found" }, 404);
     if (request.method === "GET") {
       const exports = this.ctx.storage.sql
-        .exec("SELECT id, count, text, at FROM exports ORDER BY id")
+        .exec("SELECT id, count, text, at, version FROM exports ORDER BY id")
         .toArray();
-      return json({ exports });
+      return json({ version: this.version, exports });
     }
     if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
     let notes;
@@ -90,7 +101,7 @@ export class ExportsFragment extends DurableObject {
       return json({ error: "call must be a task's call id" }, 400);
     if (call !== undefined) {
       const [made] = this.ctx.storage.sql
-        .exec("SELECT id, count, text, at FROM exports WHERE call = ?", call)
+        .exec("SELECT id, count, text, at, version FROM exports WHERE call = ?", call)
         .toArray();
       if (made) return answer(this.env, made);
     }
@@ -106,16 +117,24 @@ export class ExportsFragment extends DurableObject {
     const at = Date.now();
     const [row] = this.ctx.storage.sql
       .exec(
-        "INSERT INTO exports (count, text, at, call) VALUES (?, ?, ?, ?) RETURNING id",
+        "INSERT INTO exports (count, text, at, call, version) VALUES (?, ?, ?, ?, ?) RETURNING id",
         notes.length,
         text,
         at,
         call ?? null,
+        this.version,
       )
       .toArray();
-    return answer(this.env, { id: row.id, count: notes.length, text, at }, 201);
+    return answer(
+      this.env,
+      { id: row.id, count: notes.length, text, at, version: this.version },
+      201,
+    );
   }
 }
+
+/** The names later versions give the class (their migrations: v2 renames it, v3 creates the last). */
+export { ExportsFragment as ExportsArchive, ExportsFragment as ExportsLedger };
 
 /**
  * Under `wrangler dev` behind the app's launch server (apps/notes/scripts/launch.mjs), a request

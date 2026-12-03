@@ -1,4 +1,5 @@
 import type { FragmentFiles } from "./manifest.js";
+import type { KernelProfile } from "./profile.js";
 
 /**
  * The host's content-addressed store of installed fragment archives. An archive is stored
@@ -45,6 +46,33 @@ export function createMemoryArchiveStore(): ArchiveStore {
     },
     async get(hash) {
       return stored.get(hash);
+    },
+  };
+}
+
+/** The profile key of an archive a profile archive store keeps: `archives/<hash>`. */
+export function profileArchiveKey(hash: string): string {
+  return `archives/${hash}`;
+}
+
+/**
+ * An `ArchiveStore` in the user's profile, each archive under `profileArchiveKey(hash)`: a host
+ * whose profile outlives a run (a browser's localStorage) finds again on its next start the
+ * archives it upgraded to or may roll back to. It checks every hash it is given.
+ */
+export function createProfileArchiveStore(profile: KernelProfile): ArchiveStore {
+  return {
+    async put(hash, files) {
+      const actual = await archiveHash(files);
+      if (actual !== hash) {
+        throw new Error(`The archive's hash is ${actual}, not ${hash}`);
+      }
+      if ((await profile.get(profileArchiveKey(hash))) === undefined)
+        await profile.set(profileArchiveKey(hash), { ...files });
+    },
+    async get(hash) {
+      const files = (await profile.get(profileArchiveKey(hash))) as FragmentFiles | undefined;
+      return files === undefined ? undefined : Object.freeze({ ...files });
     },
   };
 }

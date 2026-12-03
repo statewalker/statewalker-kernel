@@ -1,0 +1,15 @@
+// The server half of notes-export 0.4.0: the fragment's code (../../server/index.js) as this version
+// runs it, `FRAGMENT` naming the class its migrations leave.
+{
+  "$schema": "../../../../node_modules/wrangler/config-schema.json",
+  "name": "org-statewalker-notes-export",
+  "main": "../../server/index.js",
+  "compatibility_date": "2025-06-01",
+  "vars": { "FRAGMENT_VERSION": "0.4.0" },
+  "durable_objects": { "bindings": [{ "name": "FRAGMENT", "class_name": "ExportsLedger" }] },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ExportsFragment"] },
+    { "tag": "v2", "renamed_classes": [{ "from": "ExportsFragment", "to": "ExportsArchive" }] },
+    { "tag": "v3", "deleted_classes": ["ExportsArchive"], "new_sqlite_classes": ["ExportsLedger"] }
+  ]
+}

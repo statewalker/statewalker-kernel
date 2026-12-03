@@ -28,6 +28,9 @@ import {
   type FragmentManager,
   fragmentsCommands,
   type InstallProposal,
+  type RollbackSummary,
+  type UpgradeOffer,
+  type UpgradeSummary,
 } from "../src/index.js";
 
 /** A confirmation the user is asked for before a step that cascades or deletes. */
@@ -77,6 +80,11 @@ export function FragmentsView({ manager }: { manager: FragmentManager }) {
     { id: string; source: string; files: FragmentFiles }[]
   >([]);
   const [consent, setConsent] = useState<ConsentSummary | undefined>();
+  const [upgrading, setUpgrading] = useState<UpgradeSummary | undefined>();
+  /** Per installed fragment: the catalog's later versions, and the rollback it is offered. */
+  const [versions, setVersions] = useState<
+    Record<string, { upgrades: UpgradeOffer[]; rollback?: RollbackSummary }>
+  >({});
   const [confirm, setConfirm] = useState<Confirmation | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -86,6 +94,19 @@ export function FragmentsView({ manager }: { manager: FragmentManager }) {
     setOptional(manager.optional());
     setProposals(manager.proposals());
     manager.available().then(setAvailable, (e: unknown) => setError(message(e)));
+    const listed = manager.list();
+    Promise.all(
+      listed.map(async (entry) => {
+        const [upgrades, rollback] = await Promise.all([
+          manager.upgrades(entry.id),
+          manager.rollbackOf(entry.id),
+        ]);
+        return [entry.id, { upgrades, ...(rollback ? { rollback } : {}) }] as const;
+      }),
+    ).then(
+      (found) => setVersions(Object.fromEntries(found)),
+      (e: unknown) => setError(message(e)),
+    );
   }, [manager]);
   useEffect(() => {
     refresh();
@@ -119,6 +140,22 @@ export function FragmentsView({ manager }: { manager: FragmentManager }) {
       items: entry.dependents,
       action: "Disable all",
       run: () => manager.disable(entry.id, { cascade: true }),
+    });
+  };
+
+  /** The upgrade the user accepted: one deleting classes asks again, naming them. */
+  const upgrade = (summary: UpgradeSummary) => {
+    setUpgrading(undefined);
+    if (summary.deletes.length === 0) {
+      void act(() => manager.upgrade(summary));
+      return;
+    }
+    setConfirm({
+      title: `Delete the data of ${summary.deletes.join(", ")}?`,
+      description: `Upgrading ${summary.name ?? summary.id} to ${summary.version} deletes these classes' objects and their data, which cannot be brought back. Cancel keeps ${summary.from} and its data.`,
+      items: summary.deletes,
+      action: "Delete their data and upgrade",
+      run: () => manager.upgrade(summary, { confirmDeletedClasses: true }),
     });
   };
 
@@ -178,7 +215,47 @@ export function FragmentsView({ manager }: { manager: FragmentManager }) {
                   {f.aspect}: {f.message}
                 </p>
               ))}
+              {versions[entry.id]?.rollback?.refused && (
+                <p
+                  data-testid="fragment-rollback-refused"
+                  className="m-0 text-sm text-muted-foreground"
+                >
+                  No rollback to {versions[entry.id]?.rollback?.version}:{" "}
+                  {versions[entry.id]?.rollback?.refused}
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
+                {versions[entry.id]?.upgrades.map((offer) => (
+                  <Button
+                    key={offer.version}
+                    size="sm"
+                    data-testid="fragment-upgrade"
+                    data-version={offer.version}
+                    disabled={busy}
+                    onClick={() =>
+                      act(async () =>
+                        setUpgrading(
+                          await manager.inspectUpgrade(entry.id, offer.files, {
+                            source: offer.source,
+                          }),
+                        ),
+                      )
+                    }
+                  >
+                    Upgrade to {offer.version}…
+                  </Button>
+                ))}
+                {versions[entry.id]?.rollback && !versions[entry.id]?.rollback?.refused && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="fragment-rollback"
+                    disabled={busy}
+                    onClick={() => act(() => manager.rollback(entry.id))}
+                  >
+                    Roll back to {versions[entry.id]?.rollback?.version}
+                  </Button>
+                )}
                 {entry.state === "failed" && (
                   <Button
                     size="sm"
@@ -309,6 +386,14 @@ export function FragmentsView({ manager }: { manager: FragmentManager }) {
           </label>
         </CardContent>
       </Card>
+      {upgrading && (
+        <UpgradeDialog
+          summary={upgrading}
+          busy={busy}
+          onDecline={() => setUpgrading(undefined)}
+          onAccept={() => upgrade(upgrading)}
+        />
+      )}
       {consent ? (
         <ConsentDialog
           summary={consent}
@@ -493,6 +578,81 @@ function ConsentDialog({
           </Button>
           <Button disabled={busy || !summary.installable} onClick={onAccept}>
             Install
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The upgrade screen: the new archive's items, the migrations it runs, whether it rolls back. */
+function UpgradeDialog({
+  summary,
+  busy,
+  onAccept,
+  onDecline,
+}: {
+  summary: UpgradeSummary;
+  busy: boolean;
+  onAccept: () => void;
+  onDecline: () => void;
+}) {
+  return (
+    <Dialog open onOpenChange={(open) => !open && !busy && onDecline()}>
+      <DialogContent
+        data-testid="upgrade-dialog"
+        className="max-h-[90vh] overflow-auto sm:max-w-2xl"
+      >
+        <DialogHeader>
+          <DialogTitle>
+            Upgrade {summary.name ?? summary.id} to {summary.version}?
+          </DialogTitle>
+          <DialogDescription>
+            It is stopped, swapped, migrated and started again. Nothing changes unless you accept.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-2">
+          <Row label="From">{summary.from}</Row>
+          <SummaryRows summary={summary} />
+          <Row label="Migrations">
+            {summary.migrations.length
+              ? summary.migrations
+                  .map((m) =>
+                    [
+                      m.tag,
+                      ...m.created.map((c) => `creates ${c}`),
+                      ...m.renamed.map((r) => `renames ${r.from} to ${r.to}`),
+                      ...m.deleted.map((d) => `deletes ${d} and its data`),
+                    ].join(": "),
+                  )
+                  .join("; ")
+              : none}
+          </Row>
+          <Row label="Rollback">
+            {summary.rollback
+              ? `possible: back to ${summary.from}`
+              : `not possible once its migrations have run`}
+          </Row>
+        </div>
+        {summary.refusals.length > 0 && (
+          <ul className="m-0 pl-5 text-sm text-destructive">
+            {summary.refusals.map((r) => (
+              <li
+                key={`${r.id}:${r.code}:${r.message}`}
+                data-testid="consent-refusal"
+                data-code={r.code}
+              >
+                {r.message}
+              </li>
+            ))}
+          </ul>
+        )}
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={onDecline}>
+            Decline
+          </Button>
+          <Button disabled={busy || !summary.installable} onClick={onAccept}>
+            Upgrade
           </Button>
         </DialogFooter>
       </DialogContent>

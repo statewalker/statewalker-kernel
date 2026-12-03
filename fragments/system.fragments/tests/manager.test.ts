@@ -33,6 +33,8 @@ interface FragmentSpec {
   requires?: Record<string, string>;
   bindings?: string[];
   server?: boolean;
+  /** The server half's `migrations` (wrangler.jsonc). */
+  migrations?: Record<string, unknown>[];
   client?: { point: string; data: unknown }[];
   agent?: { point: string; data: unknown }[];
 }
@@ -47,6 +49,7 @@ function archive(spec: FragmentSpec): FragmentFiles {
       name: spec.id.replaceAll(".", "-"),
       main: "server/index.js",
       compatibility_date: "2025-06-01",
+      ...(spec.migrations ? { migrations: spec.migrations } : {}),
     });
   }
   if (spec.client) {
@@ -121,7 +124,7 @@ interface Started {
 
 async function start(
   installed: FragmentFiles[] = [],
-  options: { bindings?: string[] } = {},
+  options: { bindings?: string[]; migrated?: string[] } = {},
 ): Promise<Started> {
   const removedData: string[] = [];
   const failOnce = new Set<string>();
@@ -130,6 +133,9 @@ async function start(
     platform,
     removeData: (fragment) => {
       removedData.push(fragment.id);
+    },
+    migrate: (fragment, migration) => {
+      options.migrated?.push(`${fragment.id}@${fragment.manifest.version}:${migration.tag}`);
     },
     activators: {
       client: (fragment) => {
@@ -532,5 +538,155 @@ describe("the manager view's model", () => {
     stop();
     await manager.disable("org.example.markdown");
     expect(changes).toBe(seen);
+  });
+});
+
+describe("upgrades and rollbacks (statewalker-root#262)", () => {
+  const ID = "org.example.notes-export";
+  const v = (
+    version: string,
+    migrations: Record<string, unknown>[] = [{ tag: "v1", new_sqlite_classes: ["Exports"] }],
+  ) => archive({ id: ID, version, server: true, migrations, client: [] });
+  const V1 = v("1.0.0");
+  const V11 = v("1.1.0");
+  const V2 = v("2.0.0", [
+    { tag: "v1", new_sqlite_classes: ["Exports"] },
+    { tag: "v2", renamed_classes: [{ from: "Exports", to: "Archive" }] },
+  ]);
+  const V3 = v("3.0.0", [
+    { tag: "v1", new_sqlite_classes: ["Exports"] },
+    { tag: "v2", renamed_classes: [{ from: "Exports", to: "Archive" }] },
+    { tag: "v3", deleted_classes: ["Archive"], new_sqlite_classes: ["Ledger"] },
+  ]);
+  /** A catalog offering `load(id)`'s version and others by version. */
+  const versioned = (byVersion: Record<string, FragmentFiles>): FragmentCatalog => ({
+    async load(id, version) {
+      if (id !== ID) return undefined;
+      const files = byVersion[version ?? "1.0.0"];
+      return files ? { files, source: `catalog:${id}@${version ?? "1.0.0"}` } : undefined;
+    },
+    async versions(id) {
+      return id === ID ? Object.keys(byVersion) : [];
+    },
+  });
+  const versionOf = (kernel: Kernel) =>
+    kernel.slots.getSnapshot(installedFragmentsSlot).get(ID)?.manifest.version;
+
+  it("offers the catalog's later versions of an installed fragment, oldest first", async () => {
+    const { kernel, platform } = await start([V11]);
+    const manager = createFragmentManager({
+      kernel,
+      platform,
+      catalog: versioned({ "1.0.0": V1, "2.0.0": V2, "1.1.0": V11, "3.0.0": V3 }),
+    });
+    expect((await manager.upgrades(ID)).map((u) => [u.version, u.source])).toEqual([
+      ["2.0.0", `catalog:${ID}@2.0.0`],
+      ["3.0.0", `catalog:${ID}@3.0.0`],
+    ]);
+    expect(await manager.upgrades("org.example.none")).toEqual([]);
+  });
+
+  it("says what an upgrade does: the versions, the migrations it runs, and whether a rollback stays possible", async () => {
+    const { kernel, platform } = await start([V1]);
+    const manager = createFragmentManager({ kernel, platform });
+    const minor = await manager.inspectUpgrade(ID, V11, { source: "catalog" });
+    expect(minor).toMatchObject({
+      id: ID,
+      from: "1.0.0",
+      version: "1.1.0",
+      migrations: [],
+      deletes: [],
+      rollback: true,
+      installable: true,
+      archive: await archiveHash(V11),
+    });
+    const major = await manager.inspectUpgrade(ID, V3, { source: "catalog" });
+    expect(major).toMatchObject({
+      migrations: [
+        { tag: "v2", created: [], renamed: [{ from: "Exports", to: "Archive" }], deleted: [] },
+        { tag: "v3", created: ["Ledger"], renamed: [], deleted: ["Archive"] },
+      ],
+      deletes: ["Archive"],
+      rollback: false,
+      installable: true,
+    });
+    const older = await manager.inspectUpgrade(ID, V1, { source: "catalog" });
+    expect(older.installable).toBe(false);
+    expect(older.refusals.map((r) => r.code)).toEqual(["not-an-upgrade"]);
+  });
+
+  it("refuses an upgrade the host cannot run, with its reason", async () => {
+    const { kernel, platform } = await start([V1]);
+    const manager = createFragmentManager({
+      kernel,
+      platform,
+      upgradeRefusal: (fragment) =>
+        fragment.manifest.aspects.server ? "this host cannot swap a server half" : undefined,
+    });
+    const summary = await manager.inspectUpgrade(ID, V11, { source: "catalog" });
+    expect(summary.installable).toBe(false);
+    expect(summary.refusals).toEqual([
+      expect.objectContaining({
+        id: ID,
+        code: "host-refuses",
+        message: expect.stringMatching(/cannot swap/),
+      }),
+    ]);
+    await expect(manager.upgrade(summary)).rejects.toThrow(/cannot swap/);
+    expect(versionOf(kernel)).toBe("1.0.0");
+  });
+
+  it("upgrades, and rolls back before any migration ran", async () => {
+    const { kernel, platform } = await start([V1]);
+    const manager = createFragmentManager({ kernel, platform });
+    expect(await manager.rollbackOf(ID)).toBeUndefined();
+    await manager.upgrade(await manager.inspectUpgrade(ID, V11, { source: "catalog" }));
+    expect(versionOf(kernel)).toBe("1.1.0");
+    expect(manager.list().find((e) => e.id === ID)).toMatchObject({
+      version: "1.1.0",
+      state: "active",
+    });
+    expect(await manager.rollbackOf(ID)).toEqual({ version: "1.0.0" });
+    await manager.rollback(ID);
+    expect(versionOf(kernel)).toBe("1.0.0");
+    expect(await manager.rollbackOf(ID)).toBeUndefined();
+  });
+
+  it("refuses the rollback once the upgrade ran a migration, saying why", async () => {
+    const migrated: string[] = [];
+    const { kernel, platform } = await start([V1], { migrated });
+    const manager = createFragmentManager({ kernel, platform });
+    await manager.upgrade(await manager.inspectUpgrade(ID, V2, { source: "catalog" }));
+    expect(migrated).toEqual([`${ID}@2.0.0:v2`]);
+    const rollback = await manager.rollbackOf(ID);
+    expect(rollback).toEqual({
+      version: "1.0.0",
+      refused: expect.stringMatching(/migrations v2 have run/),
+    });
+    await expect(manager.rollback(ID)).rejects.toThrow(/v2/);
+    expect(versionOf(kernel)).toBe("2.0.0");
+  });
+
+  it("stops an upgrade deleting classes until the user confirms it; without it nothing changes", async () => {
+    const migrated: string[] = [];
+    const { kernel, platform } = await start([V2], { migrated });
+    const manager = createFragmentManager({ kernel, platform });
+    const summary = await manager.inspectUpgrade(ID, V3, { source: "catalog" });
+    await expect(manager.upgrade(summary)).rejects.toThrow(/Archive/);
+    expect(versionOf(kernel)).toBe("2.0.0");
+    expect(migrated).toEqual([]);
+    await manager.upgrade(summary, { confirmDeletedClasses: true });
+    expect(versionOf(kernel)).toBe("3.0.0");
+    expect(migrated).toEqual([`${ID}@3.0.0:v3`]);
+  });
+
+  it("upgrades only the archive the user saw", async () => {
+    const { kernel, platform } = await start([V1]);
+    const manager = createFragmentManager({ kernel, platform });
+    const summary = await manager.inspectUpgrade(ID, V11, { source: "catalog" });
+    await expect(manager.upgrade({ ...summary, files: V2 })).rejects.toBeInstanceOf(
+      ConsentMismatchError,
+    );
+    expect(versionOf(kernel)).toBe("1.0.0");
   });
 });

@@ -11,6 +11,11 @@
 //                                      bundled for CellB in a browser (server/bundle.js), and
 //                                      its command catalogue (openapi.json), which hosts serve as
 //                                      /fragments/<id>/.well-known/openapi.json (#260)
+//   dist/archives/<id>@<version>/      each later version a fragment's `upgrades/<version>/`
+//                                      holds (statewalker/statewalker-root#262): the same archive
+//                                      with the root files that folder overrides, its server half
+//                                      bundled from its own wrangler.jsonc; archives/index.json
+//                                      lists them under `upgrades`
 //   dist/fragments-sw.js,              the launch configuration `browser`: CellB's router (a
 //   dist/fragment-shard.js             ServiceWorker) and the shard worker running the server
 //                                      halves (statewalker/statewalker-root#259)
@@ -182,8 +187,69 @@ function generateLunora(source) {
   execFileSync(process.execPath, [join(source, "generate.mjs")], { cwd: source, stdio: "inherit" });
 }
 
+/** The root files of an archive: `fragment.jsonc`, its aspect files and `wrangler.jsonc`. */
+const ROOT_FILE = /^(fragment(\.[a-z]+)?|wrangler)\.jsonc$/;
+
+/** A fragment's command catalogue in its archive (`openapi.json`), from its root files there. */
+function writeCatalogue(out) {
+  const manifest = parseJsonc(readFileSync(join(out, "fragment.jsonc"), "utf8")).value;
+  const clientFile = join(out, "fragment.client.jsonc");
+  rmSync(join(out, "openapi.json"), { force: true });
+  if (!existsSync(clientFile)) return;
+  const catalogue = commandCatalogue(
+    { id: manifest.id, version: String(manifest.version), name: manifest.name },
+    parseJsonc(readFileSync(clientFile, "utf8")).value.extensions ?? [],
+  );
+  if (catalogue)
+    writeFileSync(join(out, "openapi.json"), `${JSON.stringify(catalogue, null, 2)}\n`);
+}
+
+/**
+ * The later versions of a fragment (`upgrades/<version>/` in its folder), each an archive beside
+ * its own, `archives/<id>@<version>/`: the fragment's archive with the root files the version's
+ * folder overrides, and its server half bundled from that folder's wrangler.jsonc (whose `main`
+ * points into the fragment's folder; the archive's names the fragment's own). Its client code is
+ * the fragment's. Returns the versions.
+ */
+async function buildUpgrades(source, manifest, out) {
+  const upgrades = join(source, "upgrades");
+  if (!existsSync(upgrades)) return [];
+  const versions = [];
+  for (const folder of readdirSync(upgrades, { withFileTypes: true })) {
+    if (!folder.isDirectory()) continue;
+    const dir = join(upgrades, folder.name);
+    const own = parseJsonc(readFileSync(join(dir, "fragment.jsonc"), "utf8")).value;
+    if (own.id !== manifest.id || String(own.version) !== folder.name)
+      throw new Error(`${dir}: its fragment.jsonc is not ${manifest.id} ${folder.name}`);
+    const target = join(DIST, "archives", `${manifest.id}@${folder.name}`);
+    cpSync(out, target, { recursive: true });
+    for (const file of readdirSync(dir)) {
+      if (!ROOT_FILE.test(file)) continue;
+      let text = readFileSync(join(dir, file), "utf8");
+      if (file === "wrangler.jsonc" && manifest.aspects?.server) {
+        const main = parseJsonc(text).value.main;
+        const rootMain = parseJsonc(readFileSync(join(source, "wrangler.jsonc"), "utf8")).value
+          .main;
+        text = text.replace(JSON.stringify(main), JSON.stringify(rootMain));
+        const serverDir = own.aspects?.server?.dir ?? "server";
+        mkdirSync(join(target, serverDir), { recursive: true });
+        writeFileSync(
+          join(target, serverDir, "bundle.js"),
+          await bundleWorkerForBrowser(join(dir, main)),
+        );
+      }
+      writeFileSync(join(target, file), text);
+    }
+    writeCatalogue(target);
+    versions.push(folder.name);
+  }
+  return versions.sort(semver.compare);
+}
+
 async function buildFragments() {
   const ids = [];
+  /** Each fragment's later versions, by id. */
+  const upgrades = {};
   const fragments = join(ROOT, "fragments");
   for (const folder of readdirSync(fragments, { withFileTypes: true })) {
     if (!folder.isDirectory()) continue;
@@ -191,25 +257,13 @@ async function buildFragments() {
     generateLunora(source);
     const manifest = parseJsonc(readFileSync(join(source, "fragment.jsonc"), "utf8")).value;
     const out = join(DIST, "archives", manifest.id);
+    mkdirSync(out, { recursive: true });
     for (const file of readdirSync(source)) {
-      if (/^(fragment(\.[a-z]+)?|wrangler)\.jsonc$/.test(file)) {
-        mkdirSync(out, { recursive: true });
-        copyFileSync(join(source, file), join(out, file));
-      }
+      if (ROOT_FILE.test(file)) copyFileSync(join(source, file), join(out, file));
     }
     // The command catalogue (statewalker/statewalker-root#260): served from the archive as
     // `/fragments/<id>/.well-known/openapi.json`, so discovery never wakes the fragment's DO.
-    const clientFile = join(source, "fragment.client.jsonc");
-    const catalogue = existsSync(clientFile)
-      ? commandCatalogue(
-          { id: manifest.id, version: String(manifest.version), name: manifest.name },
-          parseJsonc(readFileSync(clientFile, "utf8")).value.extensions ?? [],
-        )
-      : undefined;
-    if (catalogue) {
-      mkdirSync(out, { recursive: true });
-      writeFileSync(join(out, "openapi.json"), `${JSON.stringify(catalogue, null, 2)}\n`);
-    }
+    writeCatalogue(out);
     if (manifest.aspects?.server) {
       // The server half for CellB in a browser: its wrangler.jsonc's main, bundled with the
       // Workers globals and nodejs_compat as a shard worker loads it.
@@ -235,9 +289,11 @@ async function buildFragments() {
       });
       tailwind(join(source, dir, "index.css"), join(out, dir, "index.css"));
     }
+    const versions = await buildUpgrades(source, manifest, out);
+    if (versions.length) upgrades[manifest.id] = versions;
     ids.push(manifest.id);
   }
-  return ids;
+  return { ids, upgrades };
 }
 
 /** The core fragments' server halves, for the browser's shard pool (not in the catalog). */
@@ -249,7 +305,7 @@ async function buildCoreServerHalves() {
   }
 }
 
-function writeIndex(fragments) {
+function writeIndex(fragments, upgrades) {
   const imports = Object.fromEntries(SHARED.map((s) => [s, `./shared/${fileOf(s)}`]));
   const html = `<!doctype html>
 <html lang="en">
@@ -272,7 +328,7 @@ ${JSON.stringify({ imports }, null, 2)}
   writeFileSync(join(DIST, "index.html"), html);
   writeFileSync(
     join(DIST, "archives", "index.json"),
-    `${JSON.stringify({ fragments }, null, 2)}\n`,
+    `${JSON.stringify({ fragments, upgrades }, null, 2)}\n`,
   );
 }
 
@@ -316,9 +372,9 @@ rmSync(DIST, { recursive: true, force: true });
 // The shell's build empties dist/: it goes first, the shared modules and the fragments beside it.
 await bundle({ entry: { main: join(ROOT, "src", "main.tsx") }, outDir: DIST, cssFileName: "main" });
 await bundle({ entry: writeShims(), outDir: join(DIST, "shared") });
-const fragments = await buildFragments();
+const { ids: fragments, upgrades } = await buildFragments();
 await buildCoreServerHalves();
-writeIndex(fragments);
+writeIndex(fragments, upgrades);
 await buildFragmentHost();
 writeFileSync(join(DIST, "launch.json"), `${JSON.stringify({ fragments: "none" }, null, 2)}\n`);
 console.log(`${APP_NAME} built in ${DIST} (fragments: ${fragments.join(", ")})`);

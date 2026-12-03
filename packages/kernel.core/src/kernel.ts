@@ -221,6 +221,18 @@ export interface Kernel {
    * recorded or once the upgrade has run a migration.
    */
   rollback(id: string): Promise<InstalledFragment>;
+  /**
+   * The last upgrade of fragment `id` the profile records: the version and archive it replaced
+   * (what `rollback` goes back to) and the migrations it ran (`rollback` is refused once there
+   * is one). Undefined when none is recorded: never upgraded, rolled back, or not installed.
+   */
+  upgradeOf(id: string): Promise<FragmentRecord["upgrade"] | undefined>;
+  /**
+   * Every reason `upgrade(id, files)` would refuse the archive now, without upgrading: the same
+   * checks (`not-an-upgrade` also for a fragment not installed or a core one), an empty list
+   * when it would go through. Pending migrations and their confirmation are not refusals.
+   */
+  checkUpgrade(id: string, files: FragmentFiles): Promise<Refusal[]>;
 }
 
 // Every operation runs after the ones called before it. One called while an activator or a
@@ -685,10 +697,15 @@ export function createKernel(options: KernelOptions): Kernel {
       // kept as it was (on unless they turned it off), never reset in passing, so a start cut
       // short before `enable` does not read as the user turning it off.
       const disableable = fragment.core && DISABLEABLE_CORE.includes(fragment.id);
+      const before = await readRecord(fragment.id);
+      // The archive the record names again (a host's next start): its last upgrade is kept, so
+      // it can still be rolled back. Another archive starts afresh.
+      const upgrade = before?.archive === fragment.archive ? before.upgrade : undefined;
       await writeRecord(fragment.id, {
         version: fragment.manifest.version,
         archive: fragment.archive,
-        enabled: disableable ? (await readRecord(fragment.id))?.enabled !== false : false,
+        enabled: disableable ? before?.enabled !== false : false,
+        ...(upgrade ? { upgrade } : {}),
       });
     }
     for (const fragment of result) join(installedFragmentsSlot, fragment);
@@ -851,6 +868,31 @@ export function createKernel(options: KernelOptions): Kernel {
   return {
     slots,
     dependentsOf,
+    checkUpgrade: serial(async (id: string, files: FragmentFiles): Promise<Refusal[]> => {
+      const current = installed(id);
+      if (!current || current.core) {
+        return [
+          {
+            id,
+            code: "not-an-upgrade",
+            message: current
+              ? `"${id}" ships with the platform and cannot be upgraded`
+              : `"${id}" is not installed`,
+          },
+        ];
+      }
+      try {
+        await prepareSwap(current, files, true);
+        return [];
+      } catch (error) {
+        if (error instanceof FragmentInstallError) return [...error.refusals];
+        throw error;
+      }
+    }),
+    async upgradeOf(id: string) {
+      if (!installed(id)) return undefined;
+      return (await readRecord(id))?.upgrade;
+    },
     start: serial(async () => {
       // A disableable core fragment the user disabled stays disabled: read before the install
       // records it afresh. Every other core fragment is enabled, whatever the profile says.
