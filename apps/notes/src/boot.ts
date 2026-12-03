@@ -1,5 +1,5 @@
 // The shell's boot: the kernel with its core fragments (system.profile, the user's profile in
-// localStorage; system.commands; system.workbench, its chrome running commands on system.commands'
+// localStorage; system.commands, gated by system.security (peers' and agents' capabilities); system.workbench, its chrome running commands on system.commands'
 // bus and keeping its layouts per device mode in the profile; system.a2ui; system.appearance;
 // system.host with the browser's host services as defaults; system.settings, every fragment's
 // settings in one view, the values in the profile; system.fragments, the fragment manager), the client API (commands, dialogs,
@@ -43,6 +43,8 @@ import {
 } from "@statewalker/system.appearance";
 import {
   type CommandBus,
+  type CommandEndpoints,
+  createCommandEndpoints,
   createSystemCommands,
   SYSTEM_COMMANDS_ID,
   systemCommandsArchive,
@@ -76,6 +78,12 @@ import {
   systemProfileArchive,
   type Vault,
 } from "@statewalker/system.profile";
+import {
+  createSystemSecurity,
+  SYSTEM_SECURITY_ID,
+  type SystemSecurity,
+  systemSecurityArchive,
+} from "@statewalker/system.security";
 import {
   createSystemSettings,
   type Settings,
@@ -136,6 +144,16 @@ export interface Platform {
   readonly application: ApplicationDefinition;
   /** Whether this run started from a fresh profile (and installed the baseline). */
   readonly firstRun: boolean;
+  /**
+   * system.security: the capabilities of principals other than the user (peers, agents) and the
+   * user's policy; the gate of the bus. Its key lives in this page only, for now.
+   */
+  readonly security: Pick<SystemSecurity, "issue" | "revoke" | "policy" | "setPolicy" | "mayCall">;
+  /**
+   * The HTTP and MCP endpoints of the bus (statewalker-root#260): the index, `http`-exposed
+   * commands and MCP, as the host relays them to this page (src/endpoints.ts).
+   */
+  readonly endpoints: CommandEndpoints;
   /** The kernel's lifecycle slots, for tests and the console. */
   readonly slots: {
     readonly installed: typeof installedFragmentsSlot;
@@ -449,7 +467,10 @@ export async function boot({
   await system.vault.load();
   const userProfile = profile ?? system.store;
   const appearance = createSystemAppearance({ brand: definition.brand });
-  const commands = createSystemCommands();
+  // Peers and agents call through the gate: their capabilities, the user's policy. Nobody answers
+  // approvals in this shell yet, so a call the policy asks about is refused.
+  const security = createSystemSecurity({ attended: false });
+  const commands = createSystemCommands({ gate: security.gate });
   // The interface language: the browser's at start, switched live by the user.
   const l10n = createSystemL10n({ ...(locale ? { locale } : {}) });
   const workbench = createSystemWorkbench({
@@ -504,6 +525,7 @@ export async function boot({
     core: [
       systemProfileArchive,
       systemCommandsArchive,
+      systemSecurityArchive,
       systemWorkbenchArchive,
       systemA2uiArchive,
       systemAppearanceArchive,
@@ -548,6 +570,7 @@ export async function boot({
       client: (fragment, context) => {
         if (fragment.id === SYSTEM_PROFILE_ID) return system.activate(context);
         if (fragment.id === SYSTEM_COMMANDS_ID) return commands.activate(context);
+        if (fragment.id === SYSTEM_SECURITY_ID) return security.activate(context);
         if (fragment.id === SYSTEM_WORKBENCH_ID) return workbench.activate(context);
         if (fragment.id === SYSTEM_A2UI_ID) return a2ui.activate(context);
         if (fragment.id === SYSTEM_APPEARANCE_ID) return appearance.activate(context);
@@ -612,6 +635,19 @@ export async function boot({
   started?.(kernel, { secrets: system.secrets });
   await kernel.activate("client");
   activateWhenResolved(kernel);
+  const endpoints = createCommandEndpoints({
+    bus: commands.bus,
+    mayCall: security.mayCall,
+    // The index lists the enabled fragments (filtered to those the caller may call).
+    fragments: () =>
+      [...kernel.slots.getSnapshot(enabledFragmentsSlot).values()].map(({ manifest }) => ({
+        id: manifest.id,
+        version: manifest.version,
+        ...(manifest.name !== undefined ? { name: manifest.name } : {}),
+        ...(manifest.description !== undefined ? { description: manifest.description } : {}),
+      })),
+    server: { name: definition.id, version: platform.version },
+  });
   return {
     kernel,
     commands: commands.bus,
@@ -626,6 +662,14 @@ export async function boot({
     l10n: l10n.l10n,
     fragments,
     ...(tasks ? { tasks } : {}),
+    security: {
+      issue: security.issue,
+      revoke: security.revoke,
+      policy: security.policy,
+      setPolicy: security.setPolicy,
+      mayCall: security.mayCall,
+    },
+    endpoints,
     application: definition,
     firstRun,
     slots: {

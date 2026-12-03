@@ -117,6 +117,7 @@ describe("the interface language", () => {
         expect.stringMatching(/^New note…\s*Ctrl\+Alt\+N$/),
       ]);
       await expect(paletteEntries(page)).resolves.toEqual([
+        "Count the notes",
         "List the notes",
         expect.stringMatching(/^New note…\s*Ctrl\+Alt\+N$/),
       ]);
@@ -139,6 +140,7 @@ describe("the interface language", () => {
         expect.stringMatching(/^Nouvelle note…\s*Ctrl\+Alt\+N$/),
       ]);
       await expect(paletteEntries(page)).resolves.toEqual([
+        "Compter les notes",
         "Lister les notes",
         expect.stringMatching(/^Nouvelle note…\s*Ctrl\+Alt\+N$/),
       ]);
@@ -159,6 +161,7 @@ describe("the interface language", () => {
       await menubar(page).getByRole("menuitem", { name: "Notes" }).waitFor();
       await expect(shown(page)).resolves.toEqual({ ...ENGLISH, count: "Notes: 1", lang: "en" });
       await expect(paletteEntries(page)).resolves.toEqual([
+        "Count the notes",
         "List the notes",
         expect.stringMatching(/^New note…\s*Ctrl\+Alt\+N$/),
       ]);

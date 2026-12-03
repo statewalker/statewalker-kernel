@@ -116,6 +116,12 @@ export async function listNotes(): Promise<{ notes: { text: string }[] }> {
   return { notes: notes.map(({ text }) => ({ text })) };
 }
 
+/** The number of notes (HTTP-exposed, statewalker/statewalker-root#260). */
+export async function countNotes(): Promise<{ count: number }> {
+  await load();
+  return { count: notes.length };
+}
+
 /** Undo: remove the last note with `text`, in the server half too. */
 async function removeNote(text: string): Promise<void> {
   const index = notes.map((n) => n.text).lastIndexOf(text);
