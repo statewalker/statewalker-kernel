@@ -1,39 +1,8 @@
-// The client aspect of system.agents: its points, and the dialog and notification approvals are raised with.
-// Kept equal to src/archive.ts by tests/fragment.test.ts.
+// The client aspect of system.agents: the agent-context point views describe themselves on, and the
+// dialog and notification approvals are raised with. Kept equal to src/archive.ts by tests/fragment.test.ts.
 {
   "$schema": "./node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
   "extensionPoints": {
-    "agent-plugins": {
-      "description": "Agent plugins carried by fragments (skills, tools, agents).",
-      "schema": {
-        "type": "object",
-        "required": ["name"],
-        "properties": {
-          "name": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
-          },
-          "description": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    "tools": {
-      "description": "Agent plugins' own tools, beside the agent-exposed commands.",
-      "schema": {
-        "type": "object",
-        "required": ["name"],
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          }
-        }
-      }
-    },
     "agent-context": {
       "description": "What views tell an agent about themselves, when it asks.",
       "schema": {

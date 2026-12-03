@@ -1,6 +1,6 @@
 // The client aspect of system.workbench: the `views`, `layouts`, `menus`, `notifications`,
 // `dialogs`, `statusbar` and `activitybar` extension points, the workbench's own notification,
-// the commands that dock surfaces, and the chrome's texts in French (system.l10n's `l10n` point).
+// the commands that dock surfaces, get-context (agents' read tool), and the chrome's texts in French (system.l10n's `l10n` point).
 // Kept equal to src/archive.ts by tests/views.test.ts.
 {
   "$schema": "./node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
@@ -455,6 +455,67 @@
       }
     },
     {
+      "point": "commands",
+      "data": {
+        "operation": {
+          "operationId": "get-context",
+          "summary": "Describe the open views to an agent",
+          "description": "The open views whose fragments describe them to agents (agent-context), with their zone, whether active, their description and the state they report. Nothing else of the workbench.",
+          "responses": {
+            "200": {
+              "description": "The described open views, zone by zone",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": ["views"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "views": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": ["view", "title", "zone", "active"],
+                          "additionalProperties": false,
+                          "properties": {
+                            "view": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "zone": {
+                              "enum": ["center", "left", "right", "bottom"]
+                            },
+                            "active": {
+                              "type": "boolean"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "state": {}
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "exposures": {
+          "agent": {
+            "action": "read"
+          }
+        }
+      },
+      "reference": {
+        "module": "./index.js",
+        "export": "getContext"
+      }
+    },
+    {
       "point": "l10n",
       "data": {
         "locale": "fr",
@@ -463,6 +524,7 @@
           "activitybar.label": "Barre d'activité",
           "commands.open-surface.title": "Détacher une surface dans le dock",
           "commands.close-surface.title": "Retirer une surface du dock",
+          "commands.get-context.title": "Décrire les vues ouvertes à un agent",
           "notifications.command-failed.title": "Échec de {command}",
           "palette.placeholder": "Saisir une commande…",
           "palette.empty": "Aucune commande trouvée.",

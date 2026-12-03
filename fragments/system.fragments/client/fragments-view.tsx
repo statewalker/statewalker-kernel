@@ -22,7 +22,13 @@ import {
   DialogTitle,
 } from "@statewalker/ui.view.shadcn";
 import { type ComponentType, type ReactNode, useCallback, useEffect, useState } from "react";
-import type { ConsentSummary, FragmentEntry, FragmentManager } from "../src/index.js";
+import {
+  type ConsentSummary,
+  type FragmentEntry,
+  type FragmentManager,
+  fragmentsCommands,
+  type InstallProposal,
+} from "../src/index.js";
 
 /** A confirmation the user is asked for before a step that cascades or deletes. */
 interface Confirmation {
@@ -65,6 +71,8 @@ export function readArchiveFile(text: string): FragmentFiles {
  */
 export function FragmentsView({ manager }: { manager: FragmentManager }) {
   const [entries, setEntries] = useState<FragmentEntry[]>(() => manager.list());
+  const [optional, setOptional] = useState<FragmentEntry[]>(() => manager.optional());
+  const [proposals, setProposals] = useState<readonly InstallProposal[]>(() => manager.proposals());
   const [available, setAvailable] = useState<
     { id: string; source: string; files: FragmentFiles }[]
   >([]);
@@ -75,6 +83,8 @@ export function FragmentsView({ manager }: { manager: FragmentManager }) {
 
   const refresh = useCallback(() => {
     setEntries(manager.list());
+    setOptional(manager.optional());
+    setProposals(manager.proposals());
     manager.available().then(setAvailable, (e: unknown) => setError(message(e)));
   }, [manager]);
   useEffect(() => {
@@ -218,6 +228,45 @@ export function FragmentsView({ manager }: { manager: FragmentManager }) {
           ))}
         </CardContent>
       </Card>
+      {optional.length > 0 && (
+        <Card data-testid="optional-fragments">
+          <CardHeader>
+            <CardTitle>Platform</CardTitle>
+            <CardDescription>
+              Parts of the platform you may turn off. The rest keeps working without them.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            {optional.map((entry) => (
+              <div
+                key={entry.id}
+                data-testid="optional-fragment"
+                data-fragment={entry.id}
+                data-state={entry.state}
+                className="flex flex-wrap items-center gap-2"
+              >
+                <span className="font-medium">{entry.name ?? entry.id}</span>
+                <span className="text-xs text-muted-foreground">{entry.id}</span>
+                <span data-testid="fragment-state" className="rounded border px-1 text-xs">
+                  {entry.enabled ? "on" : "off"}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    act(() =>
+                      entry.enabled ? manager.disable(entry.id) : manager.enable(entry.id),
+                    )
+                  }
+                >
+                  {entry.enabled ? "Turn off" : "Turn on"}
+                </Button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
       <Card>
         <CardHeader>
           <CardTitle>Available</CardTitle>
@@ -260,7 +309,7 @@ export function FragmentsView({ manager }: { manager: FragmentManager }) {
           </label>
         </CardContent>
       </Card>
-      {consent && (
+      {consent ? (
         <ConsentDialog
           summary={consent}
           busy={busy}
@@ -272,6 +321,22 @@ export function FragmentsView({ manager }: { manager: FragmentManager }) {
             })
           }
         />
+      ) : (
+        proposals[0] && (
+          // An agent's proposal, allowed by the user: the same consent screen, the agent's reason.
+          <ConsentDialog
+            key={proposals[0].id}
+            summary={proposals[0].summary}
+            proposal={proposals[0]}
+            busy={busy}
+            onDecline={() => manager.declineProposal((proposals[0] as InstallProposal).id)}
+            onAccept={() =>
+              act(async () => {
+                await manager.acceptProposal((proposals[0] as InstallProposal).id);
+              })
+            }
+          />
+        )
       )}
       <AlertDialog open={!!confirm} onOpenChange={(open) => !open && setConfirm(undefined)}>
         {confirm && (
@@ -367,11 +432,14 @@ function SummaryRows({ summary }: { summary: ConsentSummary }) {
 /** The consent screen: everything the install brings, its refusals, accept or decline. */
 function ConsentDialog({
   summary,
+  proposal,
   busy,
   onAccept,
   onDecline,
 }: {
   summary: ConsentSummary;
+  /** When an agent proposed the install. */
+  proposal?: InstallProposal;
   busy: boolean;
   onAccept: () => void;
   onDecline: () => void;
@@ -390,6 +458,9 @@ function ConsentDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">
+          {proposal && (
+            <Row label="Proposed by">an agent{proposal.reason ? `: ${proposal.reason}` : ""}</Row>
+          )}
           <SummaryRows summary={summary} />
         </div>
         {summary.proposed.map((p) => (
@@ -430,10 +501,14 @@ function ConsentDialog({
 }
 
 /**
- * The fragment's client module, bound to the manager: what its view extension's reference
- * (`./index.js`, `FragmentsView`) resolves to in the host.
+ * The fragment's client module, bound to the manager: what its extensions' references
+ * (`./index.js`: `FragmentsView`, `proposeInstall`) resolve to in the host. `open` shows the
+ * manager view (the workbench's `open`), for an agent's proposal.
  */
-export function fragmentsModule(manager: FragmentManager): Record<string, unknown> {
+export function fragmentsModule(
+  manager: FragmentManager,
+  options: { readonly open?: () => void } = {},
+): Record<string, unknown> {
   const View: ComponentType = () => <FragmentsView manager={manager} />;
-  return { FragmentsView: View };
+  return { FragmentsView: View, ...fragmentsCommands(manager, options) };
 }

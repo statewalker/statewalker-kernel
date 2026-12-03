@@ -1,6 +1,6 @@
-// The client aspect of todos: its view and three commands. `list-todos` and `add-todo` carry an
-// `agent` exposure (read, write), so system.agents offers them as tools; `clear-todos` has none,
-// so no agent gets it, whatever the policy. Its code is client/index.js, built from
+// The client aspect of todos: its view, what it tells an agent that asks, and three commands.
+// `list-todos` and `add-todo` carry an `agent` exposure (read, write), so system.agents offers
+// them as tools; `clear-todos` has none, so no agent gets it, whatever the policy. Its code is client/index.js, built from
 // client/index.tsx; its CSS is client/index.css.
 {
   "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
@@ -9,6 +9,12 @@
       "point": "views",
       "data": { "id": "todos", "title": "Todos" },
       "reference": { "module": "./index.js", "export": "TodosView" }
+    },
+    {
+      // What the view tells an agent that asks (system.workbench/get-context): its items.
+      "point": "agent-context",
+      "data": { "view": "org.statewalker.todos/todos", "description": "The user's todo list" },
+      "reference": { "module": "./index.js", "export": "todosContext" }
     },
     {
       "point": "commands",

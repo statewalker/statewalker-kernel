@@ -322,6 +322,56 @@ const command = (operationId: string, summary: string, withTitle: boolean, handl
   reference: { module: "./index.js", export: handler },
 });
 
+/**
+ * `get-context`: the workbench as an agent may see it, on request only (statewalker-root#271). A
+ * read tool for agents; it lists the open views something describes (system.agents' `agent-context`).
+ */
+const getContextCommand = {
+  point: "commands",
+  data: {
+    operation: {
+      operationId: "get-context",
+      summary: "Describe the open views to an agent",
+      description:
+        "The open views whose fragments describe them to agents (agent-context), with their zone, whether active, their description and the state they report. Nothing else of the workbench.",
+      responses: {
+        "200": {
+          description: "The described open views, zone by zone",
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["views"],
+                additionalProperties: false,
+                properties: {
+                  views: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["view", "title", "zone", "active"],
+                      additionalProperties: false,
+                      properties: {
+                        view: { type: "string" },
+                        title: { type: "string" },
+                        zone: { enum: ["center", "left", "right", "bottom"] },
+                        active: { type: "boolean" },
+                        description: { type: "string" },
+                        state: {},
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    exposures: { agent: { action: "read" } },
+  },
+  reference: { module: "./index.js", export: "getContext" },
+};
+
 export const clientAspect = {
   $schema: `${KERNEL_SCHEMAS}/fragment-aspect.v1.schema.json`,
   extensionPoints: {
@@ -368,6 +418,7 @@ export const clientAspect = {
     },
     command("open-surface", "Pop a surface out into the workbench's dock", true, "openSurface"),
     command("close-surface", "Take a surface out of the dock", false, "closeSurface"),
+    getContextCommand,
     {
       // The chrome's own texts in French, on system.l10n's `l10n` point (English is inline).
       point: "l10n",
@@ -378,6 +429,7 @@ export const clientAspect = {
           "activitybar.label": "Barre d'activité",
           "commands.open-surface.title": "Détacher une surface dans le dock",
           "commands.close-surface.title": "Retirer une surface du dock",
+          "commands.get-context.title": "Décrire les vues ouvertes à un agent",
           "notifications.command-failed.title": "Échec de {command}",
           "palette.placeholder": "Saisir une commande…",
           "palette.empty": "Aucune commande trouvée.",

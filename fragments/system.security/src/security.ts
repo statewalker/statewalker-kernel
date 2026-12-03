@@ -208,7 +208,9 @@ export function createSystemSecurity(options: SystemSecurityOptions = {}): Syste
     if (result.kind !== "ok")
       throw new SecurityRefusal(`refused ${command.id}: no grant of ${permission}`);
     const action: ActionKind = command.exposures.agent?.action ?? "admin";
-    const decision = decide(policy, command.id, action);
+    const decision = decide(policy, command.id, action, {
+      alwaysAsk: command.exposures.agent?.ask === "always",
+    });
     if (decision.verdict === "allow") return;
     if (decision.verdict === "block")
       throw new SecurityRefusal(`refused ${command.id}: ${decision.reason}`);

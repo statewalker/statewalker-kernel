@@ -30,7 +30,8 @@
     "dist",
     "src",
     "fragment.jsonc",
-    "fragment.client.jsonc"
+    "fragment.client.jsonc",
+    "fragment.agent.jsonc"
   ],
   "scripts": {
     "build": "tsdown",

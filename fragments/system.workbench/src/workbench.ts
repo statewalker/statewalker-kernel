@@ -242,12 +242,35 @@ export interface SystemWorkbenchOptions {
    * contributions' inline texts as the fallback. `locale` is ignored when given.
    */
   readonly l10n?: WorkbenchL10n;
+  /**
+   * What a view tells an agent about itself (system.agents' `describeView`, fed by its
+   * `agent-context` point), read only when an agent calls `get-context`; undefined when nothing
+   * describes it. Without it, `get-context` lists no view.
+   */
+  readonly describe?: (view: string) => Promise<ViewContext | undefined>;
+}
+
+/** What a view tells an agent about itself. */
+export interface ViewContext {
+  readonly description?: string;
+  readonly state?: unknown;
+}
+
+/** What `get-context` answers: the open views something describes, zone by zone. */
+export interface WorkbenchContext {
+  readonly views: readonly ({
+    readonly view: string;
+    readonly title: string;
+    readonly zone: Zone;
+    readonly active: boolean;
+  } & ViewContext)[];
 }
 
 /** The handlers of the fragment's commands, as its extensions' references name them. */
 export interface WorkbenchModule {
   readonly openSurface: (input: { surfaceId: string; title?: string }) => Record<string, never>;
   readonly closeSurface: (input: { surfaceId: string }) => Record<string, never>;
+  readonly getContext: () => Promise<WorkbenchContext>;
   readonly [name: string]: unknown;
 }
 
@@ -302,12 +325,17 @@ export function needsInput(entry: CommandEntry): boolean {
 /** The prefix of a docked surface's panel id. */
 export const SURFACE_PANEL_PREFIX = "surface:";
 
+/** The read tool agents call to see the workbench (statewalker-root#271). */
+export const GET_CONTEXT_COMMAND = `${SYSTEM_WORKBENCH_ID}/get-context`;
+
 export function createSystemWorkbench(options: SystemWorkbenchOptions = {}): SystemWorkbench {
   const { commands, l10n, profile } = options;
   const text = textOf(l10n);
   const locale = () => (l10n ? l10n.locale() : options.locale);
   /** A live command the chrome can run: on the bus, needing no input. */
   const runnable = (id: string): CommandEntry | undefined => {
+    // get-context answers agents: run from the chrome, its result would show nowhere.
+    if (id === GET_CONTEXT_COMMAND) return undefined;
     const entry = commands?.get(id);
     return entry && !needsInput(entry) ? entry : undefined;
   };
@@ -505,7 +533,7 @@ export function createSystemWorkbench(options: SystemWorkbenchOptions = {}): Sys
       const bound = keybindings();
       return commands
         .list()
-        .filter((entry) => !needsInput(entry))
+        .filter((entry) => runnable(entry.id) !== undefined)
         .map((entry): PaletteEntry => {
           const { title, description } = commandLabels(entry, l10n, locale());
           const keybinding = bound.find((k) => k.command === entry.id)?.key;
@@ -632,6 +660,24 @@ export function createSystemWorkbench(options: SystemWorkbenchOptions = {}): Sys
     closeSurface({ surfaceId }) {
       workbench.closeSurface(surfaceId);
       return {};
+    },
+    async getContext() {
+      const { describe } = options;
+      if (!describe) return { views: [] };
+      const active = workbench.layout().active;
+      const described = await Promise.all(
+        workbench.opened().map(async (id) => {
+          const context = await describe(id).catch((error: unknown) => {
+            console.warn(`[system.workbench] ${id} not described:`, error);
+            return undefined;
+          });
+          const view = workbench.view(id);
+          const zone = workbench.zoneOf(id);
+          if (!context || !view || !zone) return undefined;
+          return { view: id, title: view.title, zone, active: id === active, ...context };
+        }),
+      );
+      return { views: described.filter((v) => v !== undefined) };
     },
   };
 

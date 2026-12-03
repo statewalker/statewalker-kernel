@@ -11,6 +11,7 @@
 import {
   activeFragmentsSlot,
   archiveHash,
+  DISABLEABLE_CORE,
   type ExtensionDeclaration,
   enabledFragmentsSlot,
   type FragmentFiles,
@@ -111,6 +112,22 @@ export interface FragmentEntry {
   readonly dependents: readonly string[];
 }
 
+/** How an agent's install proposal ended. */
+export type ProposalOutcome = "installed" | "declined" | "unavailable";
+
+/**
+ * An install an agent proposed (`system.fragments/propose-install`), once the user allowed the
+ * call: the consent summary of the catalog's archive, waiting for the user's accept or decline.
+ */
+export interface InstallProposal {
+  readonly id: number;
+  /** The fragment proposed. */
+  readonly fragment: string;
+  /** Why the agent proposes it, in its words. */
+  readonly reason?: string;
+  readonly summary: ConsentSummary;
+}
+
 export interface FragmentManager {
   inspect(files: FragmentFiles, options: { source: string }): Promise<ConsentSummary>;
   /**
@@ -129,7 +146,25 @@ export interface FragmentManager {
   remove(id: string, options?: { withData?: boolean; cascade?: boolean }): Promise<void>;
   /** The catalog's fragments that are not installed: what the view offers to install. */
   available(): Promise<{ id: string; source: string; files: FragmentFiles }[]>;
-  /** Called whenever `list()` may answer differently; returns the disposer. */
+  /**
+   * The platform's core fragments the user may enable and disable (only `system.agents`), with
+   * their state. `enable` and `disable` take them; `remove` and `retry` refuse them.
+   */
+  optional(): FragmentEntry[];
+  /**
+   * Propose installing the catalog's fragment `id`: its consent summary joins `proposals()`, and
+   * the promise settles once the user accepts (`installed`) or declines (`declined`). `unavailable`
+   * at once when the catalog lacks it, `installed` when it is installed already. Installs nothing
+   * by itself: only `acceptProposal`, the user's consent, does.
+   */
+  propose(id: string, options?: { reason?: string }): Promise<ProposalOutcome>;
+  /** The proposals waiting for the user's consent, oldest first. */
+  proposals(): readonly InstallProposal[];
+  /** The user consents: install the proposal's summary (as `install`); it settles `installed`. */
+  acceptProposal(id: number): Promise<InstalledFragment[]>;
+  /** The user declines: nothing is installed; it settles `declined`. */
+  declineProposal(id: number): void;
+  /** Called whenever `list()`, `optional()` or `proposals()` may answer differently; returns the disposer. */
   observe(listener: () => void): () => void;
 }
 
@@ -332,12 +367,12 @@ export function createFragmentManager(options: {
     return done;
   }
 
-  function list(): FragmentEntry[] {
+  function list(core = false): FragmentEntry[] {
     const enabled = kernel.slots.getSnapshot(enabledFragmentsSlot);
     const resolved = kernel.slots.getSnapshot(resolvedFragmentsSlot);
     const entries: FragmentEntry[] = [];
     for (const fragment of installed().values()) {
-      if (fragment.core) continue;
+      if (core ? !DISABLEABLE_CORE.includes(fragment.id) : fragment.core) continue;
       const failures: { aspect: string; message: string }[] = [];
       let active = false;
       for (const aspect of ASPECTS) {
@@ -372,24 +407,71 @@ export function createFragmentManager(options: {
     return entries;
   }
 
-  /** Only the app's fragments: a core fragment is the platform's. */
-  const own = (id: string) => {
+  /**
+   * Only the app's fragments: a core fragment is the platform's. `toggle` also lets through the
+   * core fragments the user may enable and disable.
+   */
+  const own = (id: string, toggle = false) => {
     const fragment = installed().get(id);
     if (!fragment) throw new Error(`"${id}" is not installed`);
-    if (fragment.core) throw new Error(`"${id}" is a core fragment: the manager leaves it alone`);
+    if (fragment.core && !(toggle && DISABLEABLE_CORE.includes(id)))
+      throw new Error(`"${id}" is a core fragment: the manager leaves it alone`);
     return fragment;
+  };
+
+  const listeners = new Set<() => void>();
+  const changed = () => {
+    for (const listener of listeners) listener();
+  };
+  const waiting = new Map<
+    number,
+    { proposal: InstallProposal; settle: (outcome: ProposalOutcome) => void }
+  >();
+  let nextProposal = 1;
+  const settleProposal = (id: number, outcome: ProposalOutcome) => {
+    const found = waiting.get(id);
+    if (!found) throw new Error(`no install proposal ${id} waits`);
+    waiting.delete(id);
+    found.settle(outcome);
+    changed();
   };
 
   return {
     inspect,
     install,
-    list,
+    list: () => list(),
+    optional: () => list(true),
+    async propose(id, { reason } = {}) {
+      if (installed().has(id)) return "installed";
+      const loaded = await catalog?.load(id);
+      if (!loaded) return "unavailable";
+      const summary = await inspect(loaded.files, { source: loaded.source });
+      return new Promise<ProposalOutcome>((settle) => {
+        const proposal: InstallProposal = Object.freeze({
+          id: nextProposal++,
+          fragment: id,
+          ...(reason !== undefined ? { reason } : {}),
+          summary,
+        });
+        waiting.set(proposal.id, { proposal, settle });
+        changed();
+      });
+    },
+    proposals: () => [...waiting.values()].map((w) => w.proposal),
+    async acceptProposal(id) {
+      const found = waiting.get(id);
+      if (!found) throw new Error(`no install proposal ${id} waits`);
+      const done = await install(found.proposal.summary);
+      settleProposal(id, "installed");
+      return done;
+    },
+    declineProposal: (id) => settleProposal(id, "declined"),
     async enable(id) {
-      own(id);
+      own(id, true);
       await kernel.enable(id);
     },
     async disable(id, options) {
-      own(id);
+      own(id, true);
       await kernel.disable(id, options);
     },
     async retry(id) {
@@ -413,7 +495,9 @@ export function createFragmentManager(options: {
       return out;
     },
     observe(listener) {
+      listeners.add(listener);
       const stops = [
+        () => listeners.delete(listener),
         kernel.slots.observe(installedFragmentsSlot, () => listener()),
         kernel.slots.observe(enabledFragmentsSlot, () => listener()),
         kernel.slots.observe(resolvedFragmentsSlot, () => listener()),

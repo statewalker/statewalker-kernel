@@ -31,16 +31,28 @@ export interface Contribution {
 
 /** A fragment's archive: its manifest and a client aspect with these extensions. */
 export function fragment(id: string, extensions: Contribution[] = []): Record<string, string> {
-  return {
+  return fragmentWith(id, { client: extensions });
+}
+
+/** A fragment's archive with the aspects given (`client`, `agent`), each with its extensions. */
+export function fragmentWith(
+  id: string,
+  aspects: { readonly client?: Contribution[]; readonly agent?: Contribution[] },
+): Record<string, string> {
+  const files: Record<string, string> = {
     "fragment.jsonc": `${JSON.stringify({
       $schema: SCHEMA,
       id,
       version: "1.0.0",
       engines: { platform: "^1.0.0" },
-      aspects: { client: {} },
+      aspects: Object.fromEntries(Object.keys(aspects).map((a) => [a, {}])),
     })}\n`,
-    "fragment.client.jsonc": `${JSON.stringify({ $schema: ASPECT_SCHEMA, extensions })}\n`,
   };
+  for (const [aspect, extensions] of Object.entries(aspects)) {
+    files[`fragment.${aspect}.jsonc`] =
+      `${JSON.stringify({ $schema: ASPECT_SCHEMA, extensions })}\n`;
+  }
+  return files;
 }
 
 /** A command `<id>` taking any object, its handler the module export of the same name. */
@@ -132,18 +144,22 @@ export async function platform(
             : f.id === SYSTEM_AGENTS_ID
               ? agents.activate(context)
               : undefined,
+      agent: (f, context) =>
+        f.id === SYSTEM_AGENTS_ID ? agents.activateAgent(context) : undefined,
     },
   });
   await kernel.start();
   const installed = await kernel.install(archives);
   for (const f of installed) await kernel.enable(f.id);
   await kernel.activate("client");
+  await kernel.activate("agent");
   return {
     kernel,
     slots,
     bus: commands.bus,
     security,
     agents: agents.agents,
+    describeView: agents.describeView,
     dialogs,
     notifications,
     errors,

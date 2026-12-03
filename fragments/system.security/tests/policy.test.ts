@@ -41,6 +41,48 @@ describe("Block", () => {
   });
 });
 
+describe("a command that always asks", () => {
+  const INSTALL = "org.example.store";
+  const store = () =>
+    fragment(INSTALL, [
+      command("propose-install", "admin", { agent: { action: "admin", ask: "always" } }),
+    ]);
+  const storeHandlers = { [INSTALL]: { "propose-install": () => ({ proposed: true }) } };
+  const permission = [`tools.use:${INSTALL}/propose-install`];
+
+  it("asks though the policy allows it, by action kind and by tool", async () => {
+    const { bus, security, slots } = await platform([store()], storeHandlers, { attended: true });
+    const capability = security.issue(agent, { permissions: permission });
+    security.setPolicy({
+      actions: { read: "allow", write: "allow", admin: "allow" },
+      tools: { [`${INSTALL}/propose-install`]: "allow" },
+    });
+    const call = bus.call(`${INSTALL}/propose-install`, {}, { caller: { capability } });
+    expect(await pending(call)).toBe(true);
+    const [request] = slots.getSnapshot(approvalsSlot).values();
+    expect(request).toMatchObject({ command: `${INSTALL}/propose-install`, action: "admin" });
+    expect(request?.reason).toMatch(/always asks/);
+    security.answer(request?.id as string, "allow");
+    await expect(call).resolves.toEqual({ proposed: true });
+  });
+
+  it("is still refused by a Block, and where nobody attends", async () => {
+    const blocked = await platform([store()], storeHandlers, { attended: true });
+    const capability = blocked.security.issue(agent, { permissions: permission });
+    blocked.security.setPolicy({ actions: { admin: "block" } });
+    await expect(
+      blocked.bus.call(`${INSTALL}/propose-install`, {}, { caller: { capability } }),
+    ).rejects.toMatchObject({ kind: "forbidden" });
+
+    const headless = await platform([store()], storeHandlers);
+    const token = headless.security.issue(agent, { permissions: permission });
+    headless.security.setPolicy({ actions: { admin: "allow" } });
+    await expect(
+      headless.bus.call(`${INSTALL}/propose-install`, {}, { caller: { capability: token } }),
+    ).rejects.toMatchObject({ kind: "forbidden" });
+  });
+});
+
 describe("the user's own calls", () => {
   it("are not restricted: no capability, no grant, whatever the policy", async () => {
     const { bus, security } = await platform([notes()], handlers);

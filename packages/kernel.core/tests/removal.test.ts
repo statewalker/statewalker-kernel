@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   activeFragmentsSlot,
+  createMemoryProfile,
   enabledFragmentsSlot,
   FragmentCascadeError,
   FragmentLifecycleError,
+  fragmentRecordKey,
   installedFragmentsSlot,
   type KernelOptions,
   resolvedFragmentsSlot,
@@ -135,6 +137,43 @@ describe("removal", () => {
     ]);
     // Only system.agents may be: the platform runs without AI (ADR 2026-11-20-kernel-and-core-fragments).
     await kernel.disable("system.agents");
+    expect(ids(slots.getSnapshot(enabledFragmentsSlot))).toEqual(["system.tasks"]);
+  });
+
+  it("keeps system.agents disabled across a restart, as the profile records it", async () => {
+    const profile = createMemoryProfile();
+    const core = [archive(fragment("system.tasks")), archive(fragment("system.agents"))];
+    const first = newKernel({ core, profile });
+    await first.kernel.start();
+    await first.kernel.disable("system.agents");
+
+    // The next start (a reload) reads the user's choice: AI stays off until enabled again.
+    const second = newKernel({ core, profile });
+    await second.kernel.start();
+    expect(ids(second.slots.getSnapshot(installedFragmentsSlot)).sort()).toEqual([
+      "system.agents",
+      "system.tasks",
+    ]);
+    expect(ids(second.slots.getSnapshot(enabledFragmentsSlot))).toEqual(["system.tasks"]);
+    await second.kernel.enable("system.agents");
+
+    const third = newKernel({ core, profile });
+    await third.kernel.start();
+    expect(ids(third.slots.getSnapshot(enabledFragmentsSlot)).sort()).toEqual([
+      "system.agents",
+      "system.tasks",
+    ]);
+  });
+
+  it("enables every other core fragment on start, whatever the profile records", async () => {
+    const profile = createMemoryProfile();
+    await profile.set(fragmentRecordKey("system.tasks"), {
+      version: "1.0.0",
+      archive: "sha256:00",
+      enabled: false,
+    });
+    const { kernel, slots } = newKernel({ core: [archive(fragment("system.tasks"))], profile });
+    await kernel.start();
     expect(ids(slots.getSnapshot(enabledFragmentsSlot))).toEqual(["system.tasks"]);
   });
 

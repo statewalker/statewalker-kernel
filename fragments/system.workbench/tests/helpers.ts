@@ -65,6 +65,7 @@ export async function platform(
     core: [systemCommandsArchive, systemWorkbenchArchive],
     resolvers: {
       module: (ref, { contributor }) => {
+        if (contributor.id === SYSTEM_WORKBENCH_ID) return system.module[ref.export ?? "default"];
         loaded.push(`${contributor.id}#${ref.export}`);
         return handlers[ref.export ?? "default"] ?? `${contributor.id}#${ref.export}`;
       },

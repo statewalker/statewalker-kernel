@@ -317,6 +317,9 @@ importers:
       '@statewalker/system.commands':
         specifier: workspace:^
         version: link:../../fragments/system.commands
+      '@statewalker/system.fragments':
+        specifier: workspace:^
+        version: link:../../fragments/system.fragments
       '@statewalker/system.host':
         specifier: workspace:^
         version: link:../../fragments/system.host
@@ -733,6 +736,15 @@ importers:
         specifier: 'catalog:'
         version: 7.8.6
     devDependencies:
+      '@statewalker/shared-slots':
+        specifier: 'catalog:'
+        version: 0.2.6
+      '@statewalker/system.commands':
+        specifier: workspace:^
+        version: link:../system.commands
+      '@statewalker/system.security':
+        specifier: workspace:^
+        version: link:../system.security
       '@statewalker/system.workbench':
         specifier: workspace:^
         version: link:../system.workbench
