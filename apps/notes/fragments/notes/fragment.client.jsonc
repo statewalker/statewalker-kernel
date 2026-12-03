@@ -130,6 +130,11 @@
             }
           }
         },
+        // Offered through MCP (statewalker/statewalker-root#260), which implies HTTP at
+        // `/fragments/org.statewalker.notes/commands/list-notes`.
+        "exposures": {
+          "mcp": {}
+        },
         "labels": {
           "fr": {
             "title": "Lister les notes"
@@ -139,6 +144,49 @@
       "reference": {
         "module": "./index.js",
         "export": "listNotes"
+      }
+    },
+    {
+      "point": "commands",
+      "data": {
+        "operation": {
+          "operationId": "count-notes",
+          "summary": "Count the notes",
+          "responses": {
+            "200": {
+              "description": "The number of notes",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": ["count"],
+                    "properties": {
+                      "count": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        // Over HTTP only (statewalker/statewalker-root#260): a peer's POST to
+        // `/fragments/org.statewalker.notes/notes/count`; not an MCP tool.
+        "exposures": {
+          "http": {
+            "path": "/notes/count"
+          }
+        },
+        "labels": {
+          "fr": {
+            "title": "Compter les notes"
+          }
+        }
+      },
+      "reference": {
+        "module": "./index.js",
+        "export": "countNotes"
       }
     },
     {

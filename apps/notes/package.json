@@ -32,6 +32,7 @@
     "@statewalker/system.host": "workspace:^",
     "@statewalker/system.l10n": "workspace:^",
     "@statewalker/system.profile": "workspace:^",
+    "@statewalker/system.security": "workspace:^",
     "@statewalker/system.settings": "workspace:^",
     "@statewalker/system.tasks": "workspace:^",
     "@statewalker/system.workbench": "workspace:^",
@@ -42,6 +43,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "catalog:",
     "@tailwindcss/cli": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",

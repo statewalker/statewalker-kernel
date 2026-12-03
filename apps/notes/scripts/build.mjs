@@ -8,7 +8,9 @@
 //   dist/main.js, dist/main.css        the shell: the kernel, the core fragments, the workbench
 //   dist/archives/<id>/                each app fragment: its root files, its client half
 //                                      (client/index.js, client/index.css) and its server half
-//                                      bundled for CellB in a browser (server/bundle.js)
+//                                      bundled for CellB in a browser (server/bundle.js), and
+//                                      its command catalogue (openapi.json), which hosts serve as
+//                                      /fragments/<id>/.well-known/openapi.json (#260)
 //   dist/fragments-sw.js,              the launch configuration `browser`: CellB's router (a
 //   dist/fragment-shard.js             ServiceWorker) and the shard worker running the server
 //                                      halves (statewalker/statewalker-root#259)
@@ -33,6 +35,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { bundleWorkerForBrowser } from "@statewalker/cellb/node";
 import { parseJsonc } from "@statewalker/kernel.core";
+import { commandCatalogue } from "@statewalker/system.commands";
 import semver from "semver";
 import { build } from "vite";
 import { coreServerFragments } from "./core-fragments.mjs";
@@ -178,6 +181,19 @@ async function buildFragments() {
         mkdirSync(out, { recursive: true });
         copyFileSync(join(source, file), join(out, file));
       }
+    }
+    // The command catalogue (statewalker/statewalker-root#260): served from the archive as
+    // `/fragments/<id>/.well-known/openapi.json`, so discovery never wakes the fragment's DO.
+    const clientFile = join(source, "fragment.client.jsonc");
+    const catalogue = existsSync(clientFile)
+      ? commandCatalogue(
+          { id: manifest.id, version: String(manifest.version), name: manifest.name },
+          parseJsonc(readFileSync(clientFile, "utf8")).value.extensions ?? [],
+        )
+      : undefined;
+    if (catalogue) {
+      mkdirSync(out, { recursive: true });
+      writeFileSync(join(out, "openapi.json"), `${JSON.stringify(catalogue, null, 2)}\n`);
     }
     if (manifest.aspects?.server) {
       // The server half for CellB in a browser: its wrangler.jsonc's main, bundled with the
