@@ -1,0 +1,31 @@
+{
+  "name": "@statewalker/sandbox.app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The sandbox demo of the platform: untrusted code in an iframe on a random origin, run by its own CellB runtime, reaching the system only through a broker whose grant (one folder, selected commands, proxied network) is visible and empty by default.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/serve.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@statewalker/cellb": "catalog:",
+    "@statewalker/kernel.core": "workspace:^",
+    "@statewalker/shared-slots": "catalog:",
+    "@statewalker/system.commands": "workspace:^",
+    "@statewalker/system.profile": "workspace:^",
+    "@statewalker/system.security": "workspace:^",
+    "@statewalker/webrun-files": "catalog:",
+    "@statewalker/webrun-files-mem": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "playwright": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}
