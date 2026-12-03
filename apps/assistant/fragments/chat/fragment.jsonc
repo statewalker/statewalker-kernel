@@ -1,0 +1,16 @@
+// The chat fragment of apps/assistant: a minimal view of an agent session (statewalker/statewalker-root#269).
+// system.agents is the plumbing (sessions, tools, approvals); this view only shows one session's
+// events, sends the user's messages and switches its mode, through the client API's `agents`.
+{
+  "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment.v1.schema.json",
+  "id": "org.statewalker.chat",
+  "version": "0.1.0",
+  "name": "Chat",
+  "description": "Talk with an agent session.",
+  "engines": {
+    "platform": "^0.1.0"
+  },
+  "aspects": {
+    "client": {}
+  }
+}

@@ -1,0 +1,16 @@
+// The client aspect of chat: its view, opened from the activity bar. Its code is client/index.js,
+// built from client/index.tsx; its CSS is client/index.css.
+{
+  "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment-aspect.v1.schema.json",
+  "extensions": [
+    {
+      "point": "views",
+      "data": { "id": "chat", "title": "Chat" },
+      "reference": { "module": "./index.js", "export": "ChatView" }
+    },
+    {
+      "point": "activitybar",
+      "data": { "id": "chat", "title": "Chat", "view": "org.statewalker.chat/chat" }
+    }
+  ]
+}

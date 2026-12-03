@@ -221,6 +221,7 @@ src/fragments-sw.ts    CellB's router, as the app's ServiceWorker
 src/fragment-shard.ts  a shard worker of the pool (CellB, SQLite WASM)
 fragments/notes/       the notes fragment: fragment.jsonc, fragment.client.jsonc, client/, wrangler.jsonc, server/
 fragments/surfaces/    the surfaces demo: the NoteEditor catalog component and a view with a surface
+scripts/app-root.mjs   the app the scripts build and launch: this folder, or `STATEWALKER_APP_ROOT` (apps/assistant runs them on its own)
 scripts/build.mjs      the build (Vite library builds, Tailwind CLI)
 scripts/serve.mjs      a plain static server (no server halves; the tests use static-server.mjs)
 scripts/launch.mjs     the launch configurations: browser, node, wrangler, celld

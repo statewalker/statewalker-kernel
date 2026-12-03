@@ -1,6 +1,8 @@
 // The client API as a fragment's client half sees it: one module whose bindings the host installs.
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  agents,
+  type ClientAgentSession,
   ClientApiError,
   type ClientCommands,
   type ClientL10n,
@@ -390,5 +392,41 @@ describe("points", () => {
     stop();
     expect(asked).toEqual(["org.example.notes/actions", "stopped"]);
     expect(seen).toEqual([[{ title: "X" }]]);
+  });
+});
+
+describe("agents", () => {
+  it("refuses before the install, and on a host without system.agents", () => {
+    expect(() => agents.sessions()).toThrow(ClientApiError);
+    uninstall = installClient({ commands: fakeBus() });
+    expect(() => agents.start()).toThrow(ClientApiError);
+    expect(() => agents.modes).toThrow(ClientApiError);
+  });
+
+  it("reaches system.agents' sessions: start, list and follow them", () => {
+    const session = { id: "s1" } as ClientAgentSession;
+    const started: string[] = [];
+    uninstall = installClient({
+      commands: fakeBus(),
+      agents: {
+        modes: ["default", "read-only"],
+        start() {
+          started.push("start");
+          return session;
+        },
+        sessions: () => [session],
+        observe(listener) {
+          listener([session]);
+          return () => started.push("stopped");
+        },
+      },
+    });
+    expect(agents.modes).toEqual(["default", "read-only"]);
+    expect(agents.start()).toBe(session);
+    expect(agents.sessions()).toEqual([session]);
+    const seen: string[][] = [];
+    agents.observe((all) => seen.push(all.map((s) => s.id)))();
+    expect(seen).toEqual([["s1"]]);
+    expect(started).toEqual(["start", "stopped"]);
   });
 });

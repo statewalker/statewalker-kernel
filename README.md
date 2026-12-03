@@ -2,7 +2,7 @@
 
 ## What it is
 
-The kernel of a StateWalker application and its React shell. `packages/` holds the headless packages that start an application from a manifest (`backbone.*`), hold the workspace and its files (`workspace.*`), declare host capabilities (`platform.*`), and keep the state of the dock, panels, file explorer, settings and web-app projects; nothing there renders UI or depends on React. `packages-react/` holds the React renderers of that state: the substrate, the dock shell, the shadcn primitives, and the render, settings and inline views. `fragments/` holds the platform's core fragments, so far `system.commands`, `system.workbench`, `system.security`, `system.a2ui`, `system.appearance`, `system.host` and `system.profile`, and `apps/` the demo applications, so far `notes`. All packages but `kernel.core`, `fragment-build.*` and the core fragments (private for now) are published to npm under `@statewalker/*`.
+The kernel of a StateWalker application and its React shell. `packages/` holds the headless packages that start an application from a manifest (`backbone.*`), hold the workspace and its files (`workspace.*`), declare host capabilities (`platform.*`), and keep the state of the dock, panels, file explorer, settings and web-app projects; nothing there renders UI or depends on React. `packages-react/` holds the React renderers of that state: the substrate, the dock shell, the shadcn primitives, and the render, settings and inline views. `fragments/` holds the platform's core fragments, so far `system.commands`, `system.workbench`, `system.security`, `system.agents`, `system.a2ui`, `system.appearance`, `system.host` and `system.profile`, and `apps/` the demo applications, so far `notes`, `assistant` and `sandbox`. All packages but `kernel.core`, `fragment-build.*` and the core fragments (private for now) are published to npm under `@statewalker/*`.
 
 ## The shape
 
@@ -23,12 +23,15 @@ packages-react/
 fragments/
   system.commands                                            the command bus, commands and keybindings points (private for now)
   system.security                                            capabilities, grants, the Allow/Ask/Block policy (private for now)
+  system.agents                                              agent sessions, agent-exposed commands as tools, approvals from any view (private for now)
   system.workbench                                           the views and layouts points, the workbench model, its zones and device modes (private for now)
   system.profile                                             the user's profile on the device: layouts, kernel records, the secrets vault (private for now)
 packages-attic/
   backbone.*  explorer.core  platform.node  webapp.*  workspace-vcs.core   published, not used by the platform
 apps/
   notes                                                      the notes demo: the shell tracer, in the browser (private)
+  assistant                                                  the assistant demo: agents on a fake model, tools, policy, approvals (private)
+  sandbox                                                    untrusted code in a random-origin iframe behind a broker (private)
 scripts/                                                     maintenance scripts (see Reference)
 tests/                                                       repository-level tests (no-React rule, release coverage)
 ```
@@ -44,10 +47,12 @@ backbone.node ────┴─> backbone.core                      (no other d
 kernel.core                                              (shared-slots only)
 system.commands ─> kernel.core                           (and shared-commands)
 system.security ─> system.commands, kernel.core          (and webrun-biscuit, shared-slots)
+system.agents ─> system.security, system.commands, kernel.core  (and shared-slots)
 system.workbench ─> kernel.core                          (client half: dockview-react, React)
 system.profile ─> kernel.core, ui.view.shadcn (client)
 client.core                                              (no dependencies)
 apps/notes ─> system.workbench, system.commands, system.profile, client.core, ui.view.shadcn
+apps/assistant ─> system.agents, system.security, and apps/notes' dependencies (its scripts are apps/notes')
 fragment-build.node ─> fragment-build.core ─> kernel.core  (zod, peer; tsx for the config)
 
 platform.browser ─┐
@@ -80,6 +85,7 @@ inline.view.react ─┼─> inline.core, mime.core
 | [client.core](packages/client.core) | The client API a fragment's client half imports by bare specifier (shared through the shell's import map): the command bus, installed by the shell at boot. | not published yet |
 | [fragment-build.core](packages/fragment-build.core), [fragment-build.node](packages/fragment-build.node) | Fragment authoring: `defineFragment` for `fragment.config.ts`, generating `fragment.jsonc`, the aspect files, a standard `wrangler.jsonc` and the `openapi.json` command catalogue (commands' schemas from Zod, the operations `system.commands` calls); packs the built folder into a content-hashed archive the kernel installs with no build; the `fragment-build` command. | not published yet |
 | [system.security](fragments/system.security) | The core fragment that issues capabilities: declares the `capabilities` point (standing grants, system code only), issues Biscuit capabilities to agents, peers and sandboxes, and gates their command calls on the bus by deny-by-default grants and the user's Allow/Ask/Block policy, Ask suspending the call until the user answers. The user's own calls are not restricted. | not published yet |
+| [system.agents](fragments/system.agents) | The core fragment running agent sessions: their tools are the `agent`-exposed commands (harness tools), each call made with a capability system.security issues to the session, under the user's Allow/Ask/Block policy; session events, modes (`default`, `read-only`), a fake model by default, and every approval raised as the workbench's dialog and notification from any view. The one core fragment that can be disabled. | not published yet |
 | [host-cloudflare.core](packages/host-cloudflare.core) | The Cloudflare host: each fragment's server half is one Worker named after its id, installed, upgraded (new Durable Object migrations only), disabled and removed through the Cloudflare API with an account token read from the vault; declared fragment secrets become the Worker's Cloudflare secrets. | not published yet |
 | [backbone.core](packages-attic/backbone.core) | `AppManifest`, module resolution and the fragment activation loop. No dependencies. | [@statewalker/backbone.core](https://www.npmjs.com/package/@statewalker/backbone.core) |
 | [backbone.browser](packages-attic/backbone.browser) | Browser bootstrap: bundler mode or runtime import maps with es-module-shims. | [@statewalker/backbone.browser](https://www.npmjs.com/package/@statewalker/backbone.browser) |
@@ -107,7 +113,7 @@ inline.view.react ─┼─> inline.core, mime.core
 
 `packages-attic/` holds published packages the platform itself does not use: `backbone.*`, `explorer.core`, `platform.node`, `webapp.*` and `workspace-vcs.core`. They keep their names and versions and are still built, tested and released, because other projects may install them from npm; nothing in the core folders may depend on them. A package leaves the attic in one of two ways: it moves to the project that uses it, or the maintainers deprecate it on npm and delete its code.
 
-Every package is public except `kernel.core`, `client.core`, `host-cloudflare.core`, `fragment-build.*`, `system.commands`, `system.workbench` and `system.security`, which stay private until their names are confirmed and their first versions published. The one app so far, [apps/notes](apps/notes), is private: it boots the platform in the browser and carries the browser tests (seam 2, Playwright).
+Every package is public except `kernel.core`, `client.core`, `host-cloudflare.core`, `fragment-build.*`, `system.commands`, `system.workbench`, `system.security` and `system.agents`, which stay private until their names are confirmed and their first versions published. The apps are private: [apps/notes](apps/notes) boots the platform in the browser and carries the browser tests (seam 2, Playwright); [apps/assistant](apps/assistant) shows agent sessions on a fake model, their tools and approvals; [apps/sandbox](apps/sandbox) runs untrusted code in a random-origin iframe behind a broker with visible grants.
 
 This repository is becoming the platform (statewalker-platform, specified in statewalker/statewalker-root#215), so it takes the platform's layout. `packages/` holds only UI-free, isomorphic packages: `lint:check` fails on any `react` or `react-dom` import there (a Biome rule) and on React entering without an import (`scripts/check-no-react.mjs`: `.tsx`/`.jsx` files, a tsconfig `jsx` option, React in a `package.json`); `tests/no-react-in-packages.test.ts` checks both. A core fragment's `src/` is React-free the same way (React imports and `.tsx`/`.jsx` files fail there), while its `client/` folder, the client aspect's default folder, may use React. React code goes to `packages-react/` or a fragment's `client/`, the core fragments to `fragments/` and the demos to `apps/`. The six React packages came from statewalker-shell-react (statewalker/statewalker-root#245) with their names and versions; the views of integration fragments (explorer, MIME viewers, workspace, web app, AI configuration) stay there for now.
 

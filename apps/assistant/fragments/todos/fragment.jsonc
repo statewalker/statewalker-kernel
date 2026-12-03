@@ -1,0 +1,17 @@
+// The todos fragment of apps/assistant: a list the agent works on. Two of its commands are exposed
+// to agents (list-todos as a read, add-todo as a write) and one is not (clear-todos), so the
+// assistant shows that an agent's tools are only the agent-exposed commands
+// (statewalker/statewalker-root#269). Client only: the list lives in the page.
+{
+  "$schema": "../../node_modules/@statewalker/kernel.core/schemas/fragment.v1.schema.json",
+  "id": "org.statewalker.todos",
+  "version": "0.1.0",
+  "name": "Todos",
+  "description": "A todo list the assistant can read and add to.",
+  "engines": {
+    "platform": "^0.1.0"
+  },
+  "aspects": {
+    "client": {}
+  }
+}
