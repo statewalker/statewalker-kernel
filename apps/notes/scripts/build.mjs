@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds apps/notes into dist/:
+// Builds apps/notes (or the app STATEWALKER_APP_ROOT names: scripts/app-root.mjs) into dist/:
 //
 //   dist/index.html                    the page, with the import map
 //   dist/shared/<module>.js            the shared modules (React, react-dom, dockview, shadcn, the
@@ -32,15 +32,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { bundleWorkerForBrowser } from "@statewalker/cellb/node";
 import { parseJsonc } from "@statewalker/kernel.core";
 import { commandCatalogue } from "@statewalker/system.commands";
 import semver from "semver";
 import { build } from "vite";
+import { APP_NAME, APP_ROOT } from "./app-root.mjs";
 import { coreServerFragments } from "./core-fragments.mjs";
 
-const ROOT = resolve(import.meta.dirname, "..");
+const ROOT = APP_ROOT;
 const DIST = join(ROOT, "dist");
 const SHIMS = join(ROOT, "node_modules", ".shared-modules");
 const require = createRequire(join(ROOT, "package.json"));
@@ -303,4 +304,4 @@ await buildCoreServerHalves();
 writeIndex(fragments);
 await buildFragmentHost();
 writeFileSync(join(DIST, "launch.json"), `${JSON.stringify({ fragments: "none" }, null, 2)}\n`);
-console.log(`apps/notes built in ${DIST} (fragments: ${fragments.join(", ")})`);
+console.log(`${APP_NAME} built in ${DIST} (fragments: ${fragments.join(", ")})`);
