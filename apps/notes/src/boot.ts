@@ -22,6 +22,7 @@ import {
   createProfileArchiveStore,
   enabledFragmentsSlot,
   type FragmentFiles,
+  FragmentLifecycleError,
   type FragmentRecord,
   fragmentRecordKey,
   type InstalledFragment,
@@ -124,6 +125,7 @@ import application from "../application.json" with { type: "json" };
 import platform from "../platform.json" with { type: "json" };
 import { type AppPoints, createAppPoints } from "./app-points.js";
 import { reinstallFromProfile } from "./archive-choice.js";
+import { FRAGMENT_ARCHIVE_TOPIC, type TabSignals } from "./tab-signals.js";
 
 /** What the shell runs: also `window.platform`, for tests and the console. */
 export interface Platform {
@@ -237,7 +239,10 @@ export interface BootOptions {
    * Called once the kernel has installed the app's fragments, before their client aspects are
    * activated: what runs the server halves starts here (their activations wait for it).
    */
-  readonly started?: (kernel: Kernel, system: { readonly secrets: FragmentSecrets }) => void;
+  readonly started?: (
+    kernel: Kernel,
+    system: { readonly secrets: FragmentSecrets; readonly profile: ProfileStore },
+  ) => void;
   /**
    * The base URL of a fragment's home when the route table places it on another host
    * (statewalker-root#410): system.tasks publishes its tasks, and serves its commands, in the queue
@@ -265,6 +270,37 @@ export interface BootOptions {
     fragment: InstalledFragment,
     migration: ClassMigration,
   ) => Promise<void>;
+  /**
+   * The signals between the app's open tabs (statewalker/statewalker-platform#131): this tab
+   * announces each upgrade or rollback it makes, once settled, and follows those of the others
+   * (`kernel.follow`), so every tab runs the archive the profile records without a reload. None:
+   * other tabs keep their version until reloaded.
+   */
+  readonly tabs?: TabSignals;
+}
+
+/** How long a tab keeps trying to follow while its kernel is busy in an activator. */
+const FOLLOW_RETRY_MS = 30_000;
+
+/**
+ * Follow another tab's upgrade or rollback of `id`: the kernel brought to the archive the profile
+ * records. The kernel refuses operations while one of its activators runs (one waiting for a server
+ * half, say): the follow is tried again until it is idle. A fragment whose new archive does not
+ * activate is left failed with the reason, as after an upgrade in this tab.
+ */
+async function followRecord(kernel: Kernel, id: string): Promise<void> {
+  const until = Date.now() + FOLLOW_RETRY_MS;
+  for (;;) {
+    try {
+      await kernel.follow(id);
+      return;
+    } catch (error) {
+      const busy =
+        error instanceof FragmentLifecycleError && /while an activator/.test(error.message);
+      if (!busy || Date.now() > until) throw error;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
 }
 
 /** `load` run once, its promise shared. */
@@ -550,6 +586,7 @@ export async function boot({
   bindings,
   upgradeRefusal,
   migrateServerHalf,
+  tabs,
 }: BootOptions): Promise<Platform> {
   const definition: ApplicationDefinition = application;
   const system = createSystemProfile({
@@ -667,6 +704,10 @@ export async function boot({
         }
       : {}),
     onError: (id, aspect, error) => console.error(`[kernel] ${id} (${aspect}):`, error),
+    // An upgrade or a rollback settled here: the other tabs follow the record it wrote (#131).
+    ...(tabs
+      ? { onArchiveChange: (id: string) => tabs.announce(FRAGMENT_ARCHIVE_TOPIC, { id }) }
+      : {}),
     // "Remove with data": the fragment's settings values leave the profile. A plain removal
     // keeps them, so a reinstall finds them.
     removeData: async (fragment) => {
@@ -715,6 +756,14 @@ export async function boot({
       agent: (fragment, context) =>
         fragment.id === SYSTEM_AGENTS_ID ? agents.activateAgent(context) : undefined,
     },
+  });
+  // Another tab's upgrade or rollback, its record written: this tab's kernel follows it. Heard from
+  // the start, so one made while this tab boots is followed once its install has run.
+  tabs?.listen(FRAGMENT_ARCHIVE_TOPIC, ({ id }) => {
+    if (!id) return;
+    followRecord(kernel, id).catch((error: unknown) => {
+      console.error(`[shell] ${id} did not follow another tab's upgrade or rollback:`, error);
+    });
   });
   installClient({
     commands: commands.bus,
@@ -766,7 +815,7 @@ export async function boot({
   await kernel.start();
 
   const firstRun = await installFragments(kernel, userProfile, roots, archives, definition);
-  started?.(kernel, { secrets: system.secrets });
+  started?.(kernel, { secrets: system.secrets, profile: userProfile });
   await kernel.activate("client");
   await kernel.activate("agent");
   activateWhenResolved(kernel);

@@ -18,16 +18,28 @@ import {
 import { createSurfaceDock } from "@statewalker/system.a2ui/client";
 import { applyAppearance, BrandMark } from "@statewalker/system.appearance/client";
 import { LanguagePicker } from "@statewalker/system.l10n/client";
-import type { FragmentSecrets } from "@statewalker/system.profile";
+import type { FragmentSecrets, ProfileStore } from "@statewalker/system.profile";
 import { createStorageProfile } from "@statewalker/system.profile";
 import { WorkbenchView } from "@statewalker/system.workbench/client";
 import { createRoot } from "react-dom/client";
 import application from "../application.json" with { type: "json" };
 import { archiveRoots, boot } from "./boot.js";
 import { answerRelayed, serveOverLaunchServer, serveOverServiceWorker } from "./endpoints.js";
-import { dropFragmentsServiceWorker, readLaunchConfig } from "./fragment-servers.js";
+import {
+  dropFragmentsServiceWorker,
+  readLaunchConfig,
+  recordedArchiveOf,
+} from "./fragment-servers.js";
 import { createPlacement, type FragmentRoute, type Placement, ROUTES_KEY } from "./placement.js";
+import { createTabSignals, type TabSignals } from "./tab-signals.js";
 import { bindLayoutToUrl } from "./url-layout.js";
+
+declare global {
+  interface Window {
+    /** The signals between the app's open tabs (statewalker/statewalker-platform#131). */
+    tabSignals?: TabSignals;
+  }
+}
 
 const base = new URL(".", document.baseURI);
 // The fragments' server halves, as the launch configuration says (launch.json): in this origin on
@@ -51,9 +63,17 @@ const placement: Placement = createPlacement({
     platform?.kernel.slots.getSnapshot(platform.slots.installed).get(id)?.manifest.version,
 });
 window.placement = placement;
+// The app's open tabs tell one another of an upgrade or a rollback, and follow it (#131).
+const tabs = createTabSignals(application.id);
+window.tabSignals = tabs;
 /** The kernel, once boot has installed the app's fragments: the server halves start then. */
-let kernelKnown!: (known: { kernel: Kernel; secrets: FragmentSecrets }) => void;
-const kernel = new Promise<{ kernel: Kernel; secrets: FragmentSecrets }>((resolve) => {
+interface KernelKnown {
+  readonly kernel: Kernel;
+  readonly secrets: FragmentSecrets;
+  readonly profile: ProfileStore;
+}
+let kernelKnown!: (known: KernelKnown) => void;
+const kernel = new Promise<KernelKnown>((resolve) => {
   kernelKnown = resolve;
 });
 /** The current attempt to start the server halves in this origin; none after a failed one. */
@@ -77,6 +97,8 @@ function ready(): Promise<void> {
         launch,
         known.secrets,
         (id, version) => roots.rootOf(id, version),
+        // The pool never runs an archive the shared profile does not record (#131).
+        recordedArchiveOf(known.profile),
       );
     })
     .catch((error: unknown) => {
@@ -148,6 +170,7 @@ async function swapServerHalf(id: string): Promise<readonly string[]> {
 
 const platform = await boot({
   base,
+  tabs,
   // Who cannot run another version of a server half (statewalker-root#262): the host of a fragment
   // placed elsewhere is that host, and wrangler and celld run one version of each.
   upgradeRefusal: (fragment) => {
@@ -200,8 +223,11 @@ const platform = await boot({
         // server host keeps its own.
         ...(launch.fragments === "browser"
           ? {
-              started: (k: Kernel, system: { readonly secrets: FragmentSecrets }) => {
-                kernelKnown({ kernel: k, secrets: system.secrets });
+              started: (
+                k: Kernel,
+                system: { readonly secrets: FragmentSecrets; readonly profile: ProfileStore },
+              ) => {
+                kernelKnown({ kernel: k, secrets: system.secrets, profile: system.profile });
                 // Started beside the shell; each activation waiting on it reports a failure.
                 ready().catch(() => {});
               },
