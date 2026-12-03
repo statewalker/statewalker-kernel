@@ -23,12 +23,14 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { answerPlacement, placementOf, readPlacementRecord } from "./placement.mjs";
 import { serveStatic } from "./static-server.mjs";
 
@@ -409,6 +411,13 @@ export function celldBin() {
   return process.env.CELLD_BIN ?? join(homedir(), ".cache", "celld", "celld");
 }
 
+/** The esbuild binary wrangler depends on. */
+function esbuildBin() {
+  const wrangler = realpathSync(join(ROOT, "node_modules", "wrangler", "package.json"));
+  const pkg = createRequire(wrangler).resolve("esbuild/package.json");
+  return join(dirname(pkg), "bin", "esbuild");
+}
+
 /** A child process in its own group, stopped as a whole, and whenever this process exits. */
 function spawnGroup(bin, args, options) {
   const child = spawn(bin, args, { ...options, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -473,10 +482,8 @@ async function celldDev({ id, dir }, { persistTo, secret }) {
   const port = await freePort();
   const { child, killGroup, log } = spawnGroup(bin, ["dev", ".", "--port", String(port)], {
     cwd: project,
-    env: {
-      ...process.env,
-      PATH: `${join(ROOT, "node_modules", ".bin")}:${process.env.PATH}`,
-    },
+    // celld bundles the project with esbuild, which it does not ship: the one wrangler uses.
+    env: { ...process.env, CELLD_ESBUILD: process.env.CELLD_ESBUILD ?? esbuildBin() },
   });
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; ; i++) {
