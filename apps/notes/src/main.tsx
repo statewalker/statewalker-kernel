@@ -9,7 +9,12 @@ import "@statewalker/system.fragments/client.css";
 import "@statewalker/system.profile/client.css";
 import "@statewalker/system.l10n/client.css";
 import "./app.css";
-import type { Kernel } from "@statewalker/kernel.core";
+import {
+  type ClassMigration,
+  type InstalledFragment,
+  installedFragmentsSlot,
+  type Kernel,
+} from "@statewalker/kernel.core";
 import { createSurfaceDock } from "@statewalker/system.a2ui/client";
 import { applyAppearance, BrandMark } from "@statewalker/system.appearance/client";
 import { LanguagePicker } from "@statewalker/system.l10n/client";
@@ -18,7 +23,7 @@ import { createStorageProfile } from "@statewalker/system.profile";
 import { WorkbenchView } from "@statewalker/system.workbench/client";
 import { createRoot } from "react-dom/client";
 import application from "../application.json" with { type: "json" };
-import { boot } from "./boot.js";
+import { archiveRoots, boot } from "./boot.js";
 import { answerRelayed, serveOverLaunchServer, serveOverServiceWorker } from "./endpoints.js";
 import { dropFragmentsServiceWorker, readLaunchConfig } from "./fragment-servers.js";
 import { createPlacement, type FragmentRoute, type Placement, ROUTES_KEY } from "./placement.js";
@@ -65,11 +70,13 @@ function ready(): Promise<void> {
     .then(async (known) => {
       const { startFragmentServers } = await import("./fragment-servers.js");
       // Each server half with its own secrets as env bindings (statewalker-root#265).
+      const roots = archiveRoots(base);
       window.fragmentServers = await startFragmentServers(
         known.kernel,
         base,
         launch,
         known.secrets,
+        (id, version) => roots.rootOf(id, version),
       );
     })
     .catch((error: unknown) => {
@@ -94,8 +101,64 @@ function within<T>(ms: number, promise: Promise<T>, message: string): Promise<T>
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * Whether what CellB could not apply when it loaded a server half includes migration `tag`: the
+ * tag did not apply (statewalker-root#262). Throws with CellB's lines then.
+ */
+function checkMigration(id: string, migration: ClassMigration, unsupported: readonly string[]) {
+  const failed = unsupported.filter((line) => line.startsWith(`migrations[${migration.tag}]`));
+  if (failed.length)
+    throw new Error(`${id}: migration ${migration.tag} did not apply: ${failed.join("; ")}`);
+}
+
+/** The server's kernel, once boot has it: the versions its fragments are installed at. */
+let serverKernel: Kernel | undefined;
+
+/**
+ * `server` with `versions` (node): the version of `id` the kernel has installed, run by the server
+ * (statewalker-root#262): a no-op when it runs that one already. Answers what CellB could not apply.
+ */
+async function swapServerHalf(id: string): Promise<readonly string[]> {
+  const version = serverKernel?.slots.getSnapshot(installedFragmentsSlot).get(id)?.manifest.version;
+  if (version === undefined) throw new Error(`${id} is not installed`);
+  // Placed on another host (#263): that host runs it, and upgrades are refused (upgradeRefusal).
+  if (placement.routeOf(id) !== "local") return [];
+  const response = await fetch(
+    new URL(`_launch/fragments/${encodeURIComponent(id)}/version`, base),
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ version }),
+    },
+  );
+  if (!response.ok)
+    throw new Error(
+      `${id} ${version}: this host did not run it (${response.status} ${await response.text()})`,
+    );
+  const answer = (await response.json()) as { version?: string; unsupported?: string[] };
+  const unsupported = answer.unsupported ?? [];
+  if (answer.version !== version)
+    throw new Error(
+      `${id}: this host runs ${answer.version ?? "no version of it"}, not ${version}`,
+    );
+  if (unsupported.length)
+    console.warn(`[fragments] ${id} ${version}: unsupported: ${unsupported.join("; ")}`);
+  return unsupported;
+}
+
 const platform = await boot({
   base,
+  // Who cannot run another version of a server half (statewalker-root#262): the host of a fragment
+  // placed elsewhere is that host, and wrangler and celld run one version of each.
+  upgradeRefusal: (fragment) => {
+    if (!fragment.manifest.aspects.server || launch.fragments === "none") return undefined;
+    const home = placement.routeOf(fragment.id);
+    if (home !== "local")
+      return `${fragment.id} runs on another host (${home}): move it back here to upgrade or roll it back`;
+    if (launch.fragments === "server" && !launch.versions)
+      return `this host runs one version of each server half: it cannot run another version of ${fragment.id}`;
+    return undefined;
+  },
   locale: navigator.language,
   // What the host offers fragments (a Node host: host-jobs, #411).
   ...(launch.bindings ? { bindings: launch.bindings } : {}),
@@ -148,12 +211,41 @@ const platform = await boot({
                   ready().then(() => window.fragmentServers?.ensure(id)),
                   `${id}: its server half did not start within ${SERVER_HALF_TIMEOUT / 1000} s`,
                 ),
+              // The shard pool follows the kernel: it loads the swapped-in archive, and CellB applies
+              // its migrations there, once per tag, recorded in the pool's storage.
+              migrateServerHalf: async (fragment: InstalledFragment, migration: ClassMigration) => {
+                await within(
+                  SERVER_HALF_TIMEOUT,
+                  ready().then(() => window.fragmentServers?.ensure(fragment.id)),
+                  `${fragment.id}: its server half did not start within ${SERVER_HALF_TIMEOUT / 1000} s`,
+                );
+                checkMigration(
+                  fragment.id,
+                  migration,
+                  window.fragmentServers?.unsupported(fragment.id) ?? [],
+                );
+              },
               removeServerData: async (id: string) => {
                 await ready();
                 await window.fragmentServers?.removeData(id);
               },
             }
           : {
+              started: (k: Kernel) => {
+                serverKernel = k;
+              },
+              ...(launch.versions
+                ? {
+                    // The server runs the version the kernel has installed (statewalker-root#262).
+                    serverHalf: async (id: string) => {
+                      await swapServerHalf(id);
+                    },
+                    migrateServerHalf: async (
+                      fragment: InstalledFragment,
+                      migration: ClassMigration,
+                    ) => checkMigration(fragment.id, migration, await swapServerHalf(fragment.id)),
+                  }
+                : {}),
               // The server the page came from deletes the server half's data
               // (scripts/launch.mjs); one that cannot refuses, and the kernel keeps its record.
               removeServerData: async (id: string) => {

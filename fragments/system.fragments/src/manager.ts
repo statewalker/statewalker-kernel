@@ -25,14 +25,20 @@ import {
   type Refusal,
   readAspectFiles,
   readManifest,
+  readMigrations,
   resolvedFragmentsSlot,
 } from "@statewalker/kernel.core";
 import semver from "semver";
 
 /** Where the app's installable archives come from (in apps/notes, its built `archives/`). */
 export interface FragmentCatalog {
-  /** The archive of `id`, or undefined when the catalog has none. */
-  load(id: string): Promise<{ files: FragmentFiles; source: string } | undefined>;
+  /**
+   * The archive of `id`, or undefined when the catalog has none. With `version`, that version
+   * of it (one `versions(id)` lists), for an upgrade.
+   */
+  load(id: string, version?: string): Promise<{ files: FragmentFiles; source: string } | undefined>;
+  /** The versions of `id` the catalog offers, for the manager's upgrades. */
+  versions?(id: string): Promise<readonly string[]>;
   /** The ids the catalog offers, for the manager view's list of installable fragments. */
   list?(): Promise<readonly string[]>;
 }
@@ -112,6 +118,44 @@ export interface FragmentEntry {
   readonly dependents: readonly string[];
 }
 
+/** One migration an upgrade runs: its tag and the Durable Object classes it changes. */
+export interface MigrationSummary {
+  readonly tag: string;
+  readonly created: readonly string[];
+  readonly renamed: readonly { readonly from: string; readonly to: string }[];
+  /** Classes whose objects and data the migration deletes. */
+  readonly deleted: readonly string[];
+}
+
+/** What the user agrees to before an upgrade: the new archive's items, and what the upgrade does. */
+export interface UpgradeSummary extends ConsentSummary {
+  /** The installed version it replaces. */
+  readonly from: string;
+  /** The migrations the new archive brings that the installed one lacks, in order. */
+  readonly migrations: readonly MigrationSummary[];
+  /** The classes those migrations delete, with their data: the upgrade needs a confirmation. */
+  readonly deletes: readonly string[];
+  /** Whether the upgrade can be rolled back afterwards: only when it runs no migration. */
+  readonly rollback: boolean;
+}
+
+/** A later version of an installed fragment the catalog offers. */
+export interface UpgradeOffer {
+  readonly id: string;
+  readonly version: string;
+  readonly source: string;
+  readonly files: FragmentFiles;
+}
+
+/**
+ * The rollback of an upgraded fragment: the version it goes back to, or, once the upgrade ran a
+ * migration, why it is refused.
+ */
+export interface RollbackSummary {
+  readonly version: string;
+  readonly refused?: string;
+}
+
 /** How an agent's install proposal ended. */
 export type ProposalOutcome = "installed" | "declined" | "unavailable";
 
@@ -164,6 +208,28 @@ export interface FragmentManager {
   acceptProposal(id: number): Promise<InstalledFragment[]>;
   /** The user declines: nothing is installed; it settles `declined`. */
   declineProposal(id: number): void;
+  /** The catalog's versions of installed fragment `id` later than its own, oldest first. */
+  upgrades(id: string): Promise<UpgradeOffer[]>;
+  /**
+   * What upgrading installed fragment `id` to the archive `files` brings and does: its consent
+   * items, the migrations it runs, the classes they delete, whether a rollback stays possible, and
+   * every reason the kernel or the host would refuse it.
+   */
+  inspectUpgrade(
+    id: string,
+    files: FragmentFiles,
+    options: { source: string },
+  ): Promise<UpgradeSummary>;
+  /**
+   * Upgrade to the archive the user saw (`ConsentMismatchError` otherwise): deactivate, swap,
+   * migrate, activate. An upgrade deleting classes is refused (`FragmentDeletesClassesError`)
+   * unless `confirmDeletedClasses`; nothing changes then.
+   */
+  upgrade(summary: UpgradeSummary, options?: { confirmDeletedClasses?: boolean }): Promise<void>;
+  /** The rollback fragment `id` is offered, refused with the reason after migrations; none without an upgrade. */
+  rollbackOf(id: string): Promise<RollbackSummary | undefined>;
+  /** Go back to the version the last upgrade replaced; refused (`FragmentRollbackError`) after migrations. */
+  rollback(id: string): Promise<void>;
   /** Called whenever `list()`, `optional()` or `proposals()` may answer differently; returns the disposer. */
   observe(listener: () => void): () => void;
 }
@@ -208,8 +274,13 @@ export function createFragmentManager(options: {
   platform: PlatformInfo;
   /** The app's installable archives, for requirements the host lacks. */
   catalog?: FragmentCatalog;
+  /**
+   * Why the host cannot upgrade or roll back `fragment` (a host that cannot run another version
+   * of its server half), or undefined when it can.
+   */
+  upgradeRefusal?: (fragment: InstalledFragment) => string | undefined;
 }): FragmentManager {
-  const { kernel, catalog, platform } = options;
+  const { kernel, catalog, platform, upgradeRefusal } = options;
   const installed = () => kernel.slots.getSnapshot(installedFragmentsSlot);
 
   /** What one archive shows the user, from its own files: a frozen copy of them, and its manifest. */
@@ -436,9 +507,117 @@ export function createFragmentManager(options: {
     changed();
   };
 
+  const migrationsOf = (files: FragmentFiles) => {
+    const read = readManifest(files);
+    return read.manifest ? readMigrations(files, read.manifest).migrations : [];
+  };
+
+  async function inspectUpgrade(
+    id: string,
+    input: FragmentFiles,
+    { source }: { source: string },
+  ): Promise<UpgradeSummary> {
+    const current = installed().get(id);
+    const root = await describe(input, source);
+    const known = new Set(current ? migrationsOf(current.files).map((m) => m.tag) : []);
+    const migrations: MigrationSummary[] = migrationsOf(root.draft.files)
+      .filter((m) => !known.has(m.tag))
+      .map((m) => ({
+        tag: m.tag,
+        created: [...(m.new_sqlite_classes ?? []), ...(m.new_classes ?? [])],
+        renamed: (m.renamed_classes ?? []).map(({ from, to }) => ({ from, to })),
+        deleted: [...(m.deleted_classes ?? [])],
+      }));
+    const refusals: Refusal[] = root.manifest
+      ? await kernel.checkUpgrade(id, root.draft.files)
+      : [root.refusal];
+    const hostReason = current && upgradeRefusal?.(current);
+    if (hostReason) refusals.push({ id, code: "host-refuses", message: hostReason });
+    const enabled = kernel.slots.getSnapshot(enabledFragmentsSlot);
+    const requires: RequirementSummary[] = Object.entries(root.manifest?.requires ?? {}).map(
+      ([dep, range]) => {
+        const present = installed().get(dep);
+        return present && semver.satisfies(present.manifest.version, range, RANGE)
+          ? {
+              id: dep,
+              range,
+              state: "installed",
+              version: present.manifest.version,
+              enabled: enabled.has(dep),
+            }
+          : {
+              id: dep,
+              range,
+              state: "missing",
+              ...(present ? { version: present.manifest.version } : {}),
+            };
+      },
+    );
+    return {
+      ...root.draft,
+      requires,
+      refusals,
+      installable: refusals.length === 0,
+      proposed: [],
+      from: current?.manifest.version ?? "",
+      migrations,
+      deletes: migrations.flatMap((m) => m.deleted),
+      rollback: migrations.length === 0,
+    };
+  }
+
+  /** The host's own refusal of changing `id`'s version, thrown. */
+  const hostAllows = (id: string) => {
+    const fragment = own(id);
+    const reason = upgradeRefusal?.(fragment);
+    if (reason) throw new Error(reason);
+    return fragment;
+  };
+
   return {
     inspect,
     install,
+    async upgrades(id) {
+      const current = installed().get(id);
+      if (!current || current.core || !catalog?.versions) return [];
+      const later = (await catalog.versions(id))
+        .filter((v) => semver.valid(v) && semver.gt(v, current.manifest.version))
+        .sort(semver.compare);
+      const offers: UpgradeOffer[] = [];
+      for (const version of later) {
+        const loaded = await catalog.load(id, version);
+        if (loaded) offers.push({ id, version, ...loaded });
+      }
+      return offers;
+    },
+    inspectUpgrade,
+    async upgrade(summary, { confirmDeletedClasses = false } = {}) {
+      const id = summary.id ?? "";
+      hostAllows(id);
+      const fresh = await inspectUpgrade(id, summary.files, { source: summary.source });
+      if (fresh.archive !== summary.archive)
+        throw new ConsentMismatchError(
+          `the archive of "${id}" is not the one the user consented to`,
+        );
+      if (!fresh.installable) throw new FragmentInstallError(fresh.refusals);
+      await kernel.upgrade(id, fresh.files, { confirmDeletedClasses });
+    },
+    async rollbackOf(id) {
+      const upgrade = await kernel.upgradeOf(id);
+      if (!upgrade) return undefined;
+      const version = upgrade.from.version;
+      if (upgrade.migrations.length > 0)
+        return {
+          version,
+          refused: `the migrations ${upgrade.migrations.join(", ")} have run on its data; its data would not fit ${version}`,
+        };
+      const reason = upgradeRefusal?.(own(id));
+      return reason ? { version, refused: reason } : { version };
+    },
+    async rollback(id) {
+      hostAllows(id);
+      await kernel.rollback(id);
+    },
     list: () => list(),
     optional: () => list(true),
     async propose(id, { reason } = {}) {

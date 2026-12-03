@@ -46,6 +46,12 @@ export interface LaunchConfig {
   readonly peerId?: string;
   /** The bindings the host offers fragments (`node`: `host-jobs`, statewalker-root#411). */
   readonly bindings?: readonly string[];
+  /**
+   * `server` only: the server runs the version of a server half an upgrade or a rollback swaps in
+   * (`POST /_launch/fragments/<id>/version`, statewalker-root#262; `node`). Without it, the server
+   * runs one version of each (`wrangler`, `celld`), and such fragments are not upgraded.
+   */
+  readonly versions?: boolean;
 }
 
 /** launch.json, or `none` when the page has none. */
@@ -115,6 +121,11 @@ export interface FragmentServers {
   readonly pool: FragmentTabs;
   /** The archive whose server half the pool runs for `id`, or undefined. */
   loadedArchive(id: string): string | undefined;
+  /**
+   * What CellB could not apply when it last loaded `id`'s server half (its shards' `unsupported`):
+   * a class migration that did not apply among them, `migrations[<tag>]: …`.
+   */
+  unsupported(id: string): readonly string[];
   /** Settles once the pool has followed the kernel's latest change. */
   settled(): Promise<void>;
   /**
@@ -147,6 +158,12 @@ export async function startFragmentServers(
   base: URL,
   launch: LaunchConfig,
   secrets?: ServerSecrets,
+  /**
+   * The folder of a fragment's archive at a version (statewalker-root#262: an upgrade's archive is
+   * `archives/<id>@<version>/`); `archives/<id>/` by default.
+   */
+  rootOf: (id: string, version: string) => Promise<URL> = async (id) =>
+    new URL(`archives/${id}/`, base),
 ): Promise<FragmentServers> {
   // The ServiceWorker's scope is the app's folder: its pages, and `fragments/…` below it.
   const registration = await navigator.serviceWorker.register(new URL("fragments-sw.js", base), {
@@ -175,9 +192,10 @@ export async function startFragmentServers(
   const archiveOf = (fragment: InstalledFragment) => {
     let archive = archives.get(fragment.archive);
     if (!archive) {
-      const root = new URL(`archives/${fragment.id}/`, base);
       const dir = fragment.manifest.aspects.server?.dir ?? "server";
       archive = (async () => {
+        // The version's own code: an upgrade swaps the bundle with the config.
+        const root = await rootOf(fragment.id, fragment.manifest.version);
         const bundle = await fetch(new URL(`${dir}/bundle.js`, root));
         if (!bundle.ok) throw new Error(`${fragment.id}: no server bundle (${bundle.status})`);
         const wrangler = fragment.files["wrangler.jsonc"];
@@ -200,6 +218,8 @@ export async function startFragmentServers(
   const loaded = new Map<string, string>();
   /** The fingerprint of the secrets each loaded server half was given. */
   const loadedSecrets = new Map<string, string>();
+  /** What CellB could not apply when it last loaded each server half. */
+  const unsupported = new Map<string, readonly string[]>();
 
   /** The project of a fragment's server half: its archive's, its own secrets as `vars`. */
   const projectOf = async (fragment: InstalledFragment) => {
@@ -245,12 +265,12 @@ export async function startFragmentServers(
     if (state === want) return;
     if (state === undefined) {
       const { project, secrets: digest } = next ?? (await projectOf(fragment));
-      await pool.add(fragment.id, project);
+      unsupported.set(fragment.id, (await pool.add(fragment.id, project)).unsupported);
       loaded.set(fragment.id, fragment.archive);
       loadedSecrets.set(fragment.id, digest);
       if (want === "disabled") await pool.disable(fragment.id);
     } else if (want === "disabled") await pool.disable(fragment.id);
-    else await pool.enable(fragment.id);
+    else unsupported.set(fragment.id, (await pool.enable(fragment.id)).unsupported);
   };
 
   /**
@@ -298,6 +318,7 @@ export async function startFragmentServers(
     pool,
     socket: (url, protocols) => new Socket(url, protocols),
     loadedArchive: (id) => loaded.get(id),
+    unsupported: (id) => unsupported.get(id) ?? [],
     settled: () => queue,
     async ensure(id) {
       await schedule();

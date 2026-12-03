@@ -157,6 +157,64 @@ describe("upgrade", () => {
   });
 });
 
+describe("checkUpgrade", () => {
+  it("gives the refusals an upgrade would raise, upgrading nothing", async () => {
+    const { kernel, slots, log } = await setup();
+    expect(await kernel.checkUpgrade(A, archive(fragment(A, { version: "1.1.0" })))).toEqual([]);
+    const codes = async (id: string, files: Record<string, string>) =>
+      (await kernel.checkUpgrade(id, files)).map((r) => r.code);
+    expect(await codes(A, archive(fragment(A)))).toEqual(["not-an-upgrade"]);
+    expect(await codes(A, archive(fragment(A, { version: "2.0.0" })))).toEqual([
+      "unmet-requirement",
+    ]);
+    expect(await codes("org.example.none", archive(fragment(A)))).toEqual(["not-an-upgrade"]);
+    expect(log).toEqual([]);
+    expect(slots.get(installedFragmentsSlot, A)?.manifest.version).toBe("1.0.0");
+  });
+});
+
+describe("upgradeOf", () => {
+  it("reads the last upgrade: the version it replaced and the migrations it ran; none after a rollback", async () => {
+    const { kernel, v1 } = await setup();
+    expect(await kernel.upgradeOf(A)).toBeUndefined();
+    await kernel.upgrade(A, archive(fragment(A, { version: "1.1.0" })));
+    expect(await kernel.upgradeOf(A)).toEqual({
+      from: { version: "1.0.0", archive: await archiveHash(v1) },
+      migrations: [],
+    });
+    await kernel.rollback(A);
+    expect(await kernel.upgradeOf(A)).toBeUndefined();
+    expect(await kernel.upgradeOf("org.example.none")).toBeUndefined();
+  });
+});
+
+describe("an upgrade over a restart", () => {
+  it("is kept when the host installs the upgraded archive again: it can still be rolled back", async () => {
+    const { kernel, archives, profile, v1 } = await setup();
+    const v2 = archive(fragment(A, { version: "1.1.0" }));
+    await kernel.upgrade(A, v2);
+    // The next start: a new kernel on the same profile and store installs what it recorded.
+    const next = newKernel({ archives, profile }).kernel;
+    await next.install([v2, archive(fragment(B, { requires: { [A]: "^1.0.0" } }))]);
+    expect(await next.upgradeOf(A)).toEqual({
+      from: { version: "1.0.0", archive: await archiveHash(v1) },
+      migrations: [],
+    });
+    await next.enable(A);
+    await next.rollback(A);
+    expect(await profile.get(fragmentRecordKey(A))).toMatchObject({ version: "1.0.0" });
+  });
+
+  it("is dropped when the host installs another archive than the one recorded", async () => {
+    const { kernel, archives, profile, v1 } = await setup();
+    await kernel.upgrade(A, archive(fragment(A, { version: "1.1.0" })));
+    const next = newKernel({ archives, profile }).kernel;
+    await next.install([v1]);
+    expect(await next.upgradeOf(A)).toBeUndefined();
+    await expect(next.rollback(A)).rejects.toBeInstanceOf(FragmentRollbackError);
+  });
+});
+
 describe("rollback", () => {
   it("is refused, nothing changed, when the store no longer holds the previous archive", async () => {
     const store = createMemoryArchiveStore();

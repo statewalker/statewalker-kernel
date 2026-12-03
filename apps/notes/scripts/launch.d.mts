@@ -16,6 +16,13 @@ export interface Launched {
    * 503 without its DO waking. In the browser, the shard pool does (`window.fragmentServers`).
    */
   readonly setEnabled?: (id: string, on: boolean) => Promise<void>;
+  /**
+   * "Remove with data" of a server half on this host (node): its DO data deleted, and the server
+   * half started again empty, at the version the host offers.
+   */
+  readonly removeData?: (id: string) => Promise<void>;
+  /** What CellB could not apply when it last loaded a server half, a migration among them (node). */
+  readonly unsupported?: (id: string) => readonly string[];
   close(): Promise<void>;
 }
 

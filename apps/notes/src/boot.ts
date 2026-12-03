@@ -15,8 +15,11 @@
 import { type ClientServersHost, installClient } from "@statewalker/client.core";
 import {
   type ActivationContext,
+  type ArchiveStore,
   activeFragmentsSlot,
+  type ClassMigration,
   createKernel,
+  createProfileArchiveStore,
   enabledFragmentsSlot,
   type FragmentFiles,
   type FragmentRecord,
@@ -120,6 +123,7 @@ import {
 import application from "../application.json" with { type: "json" };
 import platform from "../platform.json" with { type: "json" };
 import { type AppPoints, createAppPoints } from "./app-points.js";
+import { reinstallFromProfile } from "./archive-choice.js";
 
 /** What the shell runs: also `window.platform`, for tests and the console. */
 export interface Platform {
@@ -245,6 +249,22 @@ export interface BootOptions {
    * `host-jobs`, statewalker-root#411). A fragment requiring another is refused, naming it.
    */
   readonly bindings?: readonly string[];
+  /**
+   * Why this host cannot upgrade or roll back `fragment` (statewalker/statewalker-root#262): one
+   * that cannot run another version of its server half. Undefined: it can.
+   */
+  readonly upgradeRefusal?: (fragment: InstalledFragment) => string | undefined;
+  /**
+   * One migration of an upgrade of a fragment with a server half (statewalker-root#262), its new
+   * archive swapped in: the server half made to run that archive where the launch configuration runs
+   * it, which applies the tag's Durable Object class changes there, once, recording it with the
+   * data. Rejects when the tag did not apply: the kernel then records the migration as failed.
+   * None: such an upgrade is refused (the kernel runs no migration without a host to run it).
+   */
+  readonly migrateServerHalf?: (
+    fragment: InstalledFragment,
+    migration: ClassMigration,
+  ) => Promise<void>;
 }
 
 /** `load` run once, its promise shared. */
@@ -256,10 +276,50 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
   };
 }
 
-/** The folder of a fragment's aspect, relative to the page. */
-function aspectUrl(base: URL, fragment: InstalledFragment, aspect: "client"): URL {
+/**
+ * `archives/index.json`: the fragments the app's catalog offers, and the later versions of each it
+ * offers as upgrades (statewalker/statewalker-root#262), served at `archives/<id>@<version>/`.
+ */
+interface CatalogIndex {
+  readonly fragments?: readonly string[];
+  readonly upgrades?: Readonly<Record<string, readonly string[]>>;
+}
+
+/** Where the app serves its archives: the catalog's index, and the folder of each version. */
+export interface ArchiveRoots {
+  index(): Promise<CatalogIndex>;
+  /** The folder of `id`'s archive at `version`: its own, else the catalog's (`archives/<id>/`). */
+  rootOf(id: string, version?: string): Promise<URL>;
+}
+
+export function archiveRoots(base: URL): ArchiveRoots {
+  let loaded: Promise<CatalogIndex> | undefined;
+  const index = () => {
+    loaded ??= fetch(new URL("archives/index.json", base))
+      .then((response) => (response.ok ? (response.json() as Promise<CatalogIndex>) : {}))
+      .catch(() => {
+        loaded = undefined; // tried again next time
+        return {};
+      });
+    return loaded;
+  };
+  return {
+    index,
+    async rootOf(id, version) {
+      const versioned = version !== undefined && (await index()).upgrades?.[id]?.includes(version);
+      return new URL(`archives/${versioned ? `${id}@${version}` : id}/`, base);
+    },
+  };
+}
+
+/** The folder of a fragment's aspect, relative to the page: its version's archive's. */
+async function aspectUrl(
+  roots: ArchiveRoots,
+  fragment: InstalledFragment,
+  aspect: "client",
+): Promise<URL> {
   const dir = fragment.manifest.aspects[aspect]?.dir ?? aspect;
-  return new URL(`archives/${fragment.id}/${dir}/`, base);
+  return new URL(`${dir}/`, await roots.rootOf(fragment.id, fragment.manifest.version));
 }
 
 async function text(url: URL): Promise<string> {
@@ -269,8 +329,7 @@ async function text(url: URL): Promise<string> {
 }
 
 /** A fragment's root files, as the kernel installs them: `fragment.jsonc` and its aspect files. */
-async function fetchArchive(base: URL, id: string): Promise<FragmentFiles> {
-  const root = new URL(`archives/${id}/`, base);
+async function fetchArchive(root: URL): Promise<FragmentFiles> {
   const manifest = await text(new URL("fragment.jsonc", root));
   const aspects = Object.keys(
     (parseJsonc(manifest).value as { aspects?: Record<string, unknown> })?.aspects ?? {},
@@ -291,7 +350,7 @@ async function fetchArchive(base: URL, id: string): Promise<FragmentFiles> {
  * with its reason, and a retry tries again.
  */
 async function activateClient(
-  base: URL,
+  roots: ArchiveRoots,
   fragment: InstalledFragment,
   context: ActivationContext,
   appPoints: AppPoints,
@@ -301,7 +360,7 @@ async function activateClient(
   const release = appPoints.attach(fragment.id, context.extensions);
   const link = document.createElement("link");
   link.rel = "stylesheet";
-  link.href = new URL("index.css", aspectUrl(base, fragment, "client")).href;
+  link.href = new URL("index.css", await aspectUrl(roots, fragment, "client")).href;
   link.dataset.fragment = fragment.id;
   await new Promise<void>((done) => {
     link.onload = () => done();
@@ -343,13 +402,16 @@ function activateWhenResolved(kernel: Kernel): () => void {
  * Install the application's fragments. A fresh profile (no application record) gets the
  * baseline, enabled. Otherwise the fragments the profile records are installed again, enabled
  * as recorded, with any baseline fragment it lacks (one an update of the application added);
- * a recorded fragment no longer served is skipped and its record dropped.
+ * a recorded fragment no longer served is skipped and its record dropped. One recorded at another
+ * version than the catalog serves (upgraded or rolled back, statewalker/statewalker-root#262) is
+ * installed again from the archive the profile keeps (`archives`).
  * Returns whether this was the first run.
  */
 async function installFragments(
   kernel: Kernel,
   profile: ProfileStore,
-  base: URL,
+  roots: ArchiveRoots,
+  archives: ArchiveStore,
   definition: ApplicationDefinition,
 ): Promise<boolean> {
   const key = applicationRecordKey(definition.id);
@@ -370,18 +432,28 @@ async function installFragments(
   }
   // A recorded fragment the application no longer serves is skipped and forgotten, so it cannot
   // stop every later boot; only a baseline fragment that cannot be fetched stops this one.
-  const fetched = await Promise.allSettled(ids.map((id) => fetchArchive(base, id)));
-  const archives: FragmentFiles[] = [];
+  const fetched = await Promise.allSettled(
+    ids.map(async (id) => {
+      const served = await fetchArchive(await roots.rootOf(id));
+      const record = records.get(id);
+      const version = (parseJsonc(served["fragment.jsonc"] ?? "").value as { version?: unknown })
+        ?.version;
+      if (!reinstallFromProfile(record, version, (await roots.index()).upgrades?.[id] ?? []))
+        return served;
+      return (await archives.get((record as FragmentRecord).archive)) ?? served;
+    }),
+  );
+  const toInstall: FragmentFiles[] = [];
   for (const [i, result] of fetched.entries()) {
     const id = ids[i] as string;
-    if (result.status === "fulfilled") archives.push(result.value);
+    if (result.status === "fulfilled") toInstall.push(result.value);
     else if (definition.baseline.includes(id)) throw result.reason;
     else {
       console.warn(`[shell] ${id} is no longer served; its record is dropped:`, result.reason);
       await profile.delete(fragmentRecordKey(id));
     }
   }
-  for (const fragment of await kernel.install(archives)) {
+  for (const fragment of await kernel.install(toInstall)) {
     if (records.get(fragment.id)?.enabled !== false) await kernel.enable(fragment.id);
   }
   if (firstRun) {
@@ -436,20 +508,29 @@ function tasksStore(servers: ClientServersHost, home?: string) {
   });
 }
 
-/** The app's installable archives: `archives/index.json`, each fetched as the boot fetches it. */
-function archiveCatalog(base: URL): FragmentCatalog {
+/**
+ * The app's installable archives: `archives/index.json`, each fetched as the boot fetches it, and
+ * the later versions it offers as upgrades.
+ */
+function archiveCatalog(roots: ArchiveRoots): FragmentCatalog {
   return {
     async list() {
-      const response = await fetch(new URL("archives/index.json", base));
-      if (!response.ok) return [];
-      return ((await response.json()) as { fragments?: string[] }).fragments ?? [];
+      return (await roots.index()).fragments ?? [];
     },
-    async load(id) {
+    async versions(id) {
+      return (await roots.index()).upgrades?.[id] ?? [];
+    },
+    async load(id, version) {
       try {
-        return {
-          files: await fetchArchive(base, id),
-          source: new URL(`archives/${id}/`, base).href,
-        };
+        if (version !== undefined && !(await roots.index()).upgrades?.[id]?.includes(version)) {
+          // The catalog's own archive, when it is that version.
+          const files = await fetchArchive(await roots.rootOf(id));
+          const own = (parseJsonc(files["fragment.jsonc"] ?? "").value as { version?: unknown })
+            ?.version;
+          return own === version ? { files, source: (await roots.rootOf(id)).href } : undefined;
+        }
+        const root = await roots.rootOf(id, version);
+        return { files: await fetchArchive(root), source: root.href };
       } catch {
         return undefined;
       }
@@ -467,6 +548,8 @@ export async function boot({
   started,
   taskHome,
   bindings,
+  upgradeRefusal,
+  migrateServerHalf,
 }: BootOptions): Promise<Platform> {
   const definition: ApplicationDefinition = application;
   const system = createSystemProfile({
@@ -547,6 +630,11 @@ export async function boot({
   let tasks: SystemTasks | undefined;
   /** The points app fragments open, for their client code (the client API's `points`). */
   const appPoints = createAppPoints();
+  /** Where each archive is served, by version (statewalker-root#262). */
+  const roots = archiveRoots(base);
+  // Every archive installed, upgraded to or rolled back to, kept in the profile: the next start
+  // installs again the version the profile records, and can still roll it back.
+  const archives = createProfileArchiveStore(userProfile);
   const kernel = createKernel({
     platform: { version: platform.version, bindings: [...(bindings ?? [])] },
     slots,
@@ -565,7 +653,19 @@ export async function boot({
       ...(servers ? [systemTasksArchive] : []),
     ],
     profile: userProfile,
+    archives,
     baseline: definition.baseline,
+    // A migration of an upgrade (statewalker-root#262), with the new archive swapped in: its server
+    // half is made to run that archive where it runs, which applies the tag's Durable Object class
+    // changes once, recording it with the data (CellB, from 0.21.0). The kernel records the tag in
+    // the profile once that has settled. A fragment without a server half has nothing to migrate.
+    ...(migrateServerHalf
+      ? {
+          migrate: async (fragment: InstalledFragment, migration: ClassMigration) => {
+            if (fragment.manifest.aspects.server) await migrateServerHalf(fragment, migration);
+          },
+        }
+      : {}),
     onError: (id, aspect, error) => console.error(`[kernel] ${id} (${aspect}):`, error),
     // "Remove with data": the fragment's settings values leave the profile. A plain removal
     // keeps them, so a reinstall finds them.
@@ -582,7 +682,7 @@ export async function boot({
           return tasks.module[ref.export ?? "default"];
         const core = coreModules[contributor.id];
         if (core) return (await core())[ref.export ?? "default"];
-        const folder = aspectUrl(base, contributor, "client").href;
+        const folder = (await aspectUrl(roots, contributor, "client")).href;
         const url = new URL(ref.module, folder).href;
         // The kernel refuses references that are not paths inside the aspect folder; the shell
         // loads nothing from anywhere else whatever reaches it (an archive is not this origin's).
@@ -610,7 +710,7 @@ export async function boot({
         // Its view is all it brings; the stylesheet is the shell's (main.tsx).
         if (fragment.id === SYSTEM_FRAGMENTS_ID) return () => {};
         if (fragment.id === SYSTEM_TASKS_ID && tasks) return tasks.activate(context);
-        return activateClient(base, fragment, context, appPoints, serverHalf);
+        return activateClient(roots, fragment, context, appPoints, serverHalf);
       },
       agent: (fragment, context) =>
         fragment.id === SYSTEM_AGENTS_ID ? agents.activateAgent(context) : undefined,
@@ -659,12 +759,13 @@ export async function boot({
   const fragments = createFragmentManager({
     kernel,
     platform: { version: platform.version, bindings: [...(bindings ?? [])] },
-    catalog: archiveCatalog(base),
+    catalog: archiveCatalog(roots),
+    ...(upgradeRefusal ? { upgradeRefusal } : {}),
   });
   installA2ui(a2ui.a2ui);
   await kernel.start();
 
-  const firstRun = await installFragments(kernel, userProfile, base, definition);
+  const firstRun = await installFragments(kernel, userProfile, roots, archives, definition);
   started?.(kernel, { secrets: system.secrets });
   await kernel.activate("client");
   await kernel.activate("agent");

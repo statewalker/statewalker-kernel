@@ -1,0 +1,21 @@
+// notes-export 0.3.0 (statewalker/statewalker-root#262), offered by the app's catalog as an upgrade:
+// migration v2 renames its Durable Object class ExportsFragment to ExportsArchive: its exports kept,
+// no rollback once it has run.
+// Only the root files that differ live here; the code is the fragment's folder's (../../).
+{
+  "$schema": "../../../../node_modules/@statewalker/kernel.core/schemas/fragment.v1.schema.json",
+  "id": "org.statewalker.notes-export",
+  "version": "0.3.0",
+  "name": "Notes export",
+  "description": "Export the notes, and keep every export.",
+  "engines": {
+    "platform": "^0.1.0"
+  },
+  "requires": {
+    "org.statewalker.notes": "^0.1.0"
+  },
+  "aspects": {
+    "server": {},
+    "client": {}
+  }
+}

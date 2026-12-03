@@ -21,6 +21,11 @@ export type RefusalCode =
   /** An upgrade to an archive of another fragment, or of a version not later than the installed one. */
   | "not-an-upgrade"
   /**
+   * The host cannot take this step for the fragment (its own refusal, not the kernel's: a host
+   * that cannot run another version of a server half).
+   */
+  | "host-refuses"
+  /**
    * A reinstall over data kept from an earlier install, bringing migrations that data has
    * not had: an install runs none.
    */

@@ -1,0 +1,21 @@
+// notes-export 0.4.0 (statewalker/statewalker-root#262), offered by the app's catalog as an upgrade:
+// migration v3 deletes the class ExportsArchive, with its exports, and creates ExportsLedger:
+// the upgrade asks the user to confirm it.
+// Only the root files that differ live here; the code is the fragment's folder's (../../).
+{
+  "$schema": "../../../../node_modules/@statewalker/kernel.core/schemas/fragment.v1.schema.json",
+  "id": "org.statewalker.notes-export",
+  "version": "0.4.0",
+  "name": "Notes export",
+  "description": "Export the notes, and keep every export.",
+  "engines": {
+    "platform": "^0.1.0"
+  },
+  "requires": {
+    "org.statewalker.notes": "^0.1.0"
+  },
+  "aspects": {
+    "server": {},
+    "client": {}
+  }
+}
