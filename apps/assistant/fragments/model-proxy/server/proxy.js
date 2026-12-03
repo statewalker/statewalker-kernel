@@ -10,7 +10,7 @@
 // user's vault (statewalker/statewalker-root#265). The proxy posts `{ messages, tools }` to the
 // endpoint with `Authorization: Bearer <key>`, and forwards nothing else of the caller's: no
 // header, no other field, so the caller cannot send the key elsewhere. It never follows a redirect
-// (the key would go with it), answers a provider's failure by its status alone (its body may echo
+// (the key would go with it): `redirect: "manual"` (workerd refuses `error`), and a 3xx is a failure; answers a provider's failure by its status alone (its body may echo
 // the key), and cuts the key out of the step it answers, so a provider that echoes it back gives
 // the agent `[redacted]`.
 
@@ -56,7 +56,7 @@ export async function proxyStep(request, env, upstream = (r) => fetch(r)) {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
         body: JSON.stringify({ messages: body.messages, tools: body.tools }),
-        redirect: "error",
+        redirect: "manual",
       }),
     );
   } catch {

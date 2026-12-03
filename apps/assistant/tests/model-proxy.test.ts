@@ -72,10 +72,20 @@ describe("the model proxy", () => {
     expect(Object.keys(await sent?.json())).toEqual(["messages", "tools"]);
   });
 
-  it("never follows a redirect with the key", async () => {
-    const upstream = provider(() => json({ text: "hi" }));
-    await proxyStep(post(body), env, upstream.fetch);
-    expect(upstream.seen[0]?.redirect).toBe("error");
+  it("never follows a redirect with the key: a redirect is a provider failure", async () => {
+    // `manual`, not `error`: workerd refuses `error` ("use manual and check the status").
+    const upstream = provider(
+      () =>
+        new Response(null, { status: 307, headers: { location: "https://elsewhere.test/" } }),
+    );
+    const response = await proxyStep(post(body), env, upstream.fetch);
+    expect(upstream.seen[0]?.redirect).toBe("manual");
+    expect(upstream.seen.length).toBe(1);
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({
+      error: "the provider answered 307",
+      code: "provider-error",
+    });
   });
 
   it("cuts the key out of what the provider answers", async () => {
