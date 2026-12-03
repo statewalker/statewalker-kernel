@@ -65,6 +65,16 @@ describe("an approval", () => {
     expect(slots.getSnapshot(approvalsSlot).size).toBe(1);
   });
 
+  it("dismissed in both places, is denied: the turn ends instead of waiting unseen", async () => {
+    const { dialogs, notifications, items, session, slots, turn } = await asking();
+    dialogs.answer(dialogs.open()[0]?.request as number, {});
+    notifications.answer(notifications.open()[0]?.request as number, {});
+    await turn;
+    expect(items).toEqual([]);
+    expect(slots.getSnapshot(approvalsSlot).size).toBe(0);
+    expect(lastReply(session)).toMatch(/add-todo failed: /);
+  });
+
   it("answered elsewhere (the API), leaves both the dialog and the notification", async () => {
     const { dialogs, notifications, security, slots, turn } = await asking();
     const [request] = slots.getSnapshot(approvalsSlot).values();

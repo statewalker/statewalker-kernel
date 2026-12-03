@@ -1,7 +1,7 @@
 // Approvals from any view: every call system.security suspends on the user's Ask is raised as the
 // workbench's dialog and notification at once, wherever the user is. Either answer settles it and
-// dismisses the other; dismissing one leaves the other open, so an agent never waits unnoticed;
-// an approval settled elsewhere (the API, a revoked capability) dismisses both.
+// dismisses the other; dismissing one leaves the other open, so an agent never waits unnoticed,
+// and dismissing both denies the call; an approval settled elsewhere (the API, a revoked capability) dismisses both.
 import type { Slots } from "@statewalker/shared-slots";
 import {
   type ApprovalRequest,
@@ -77,10 +77,19 @@ export function showApprovals(options: {
     };
     const entries: { requests: Requests; request: number | undefined }[] = [];
     raised.set(approval.id, entries);
-    const onAnswer = (action: string | undefined) => {
-      // Dismissed: the other stays open. Answered: the call goes on, and the other leaves.
-      if (action !== "allow" && action !== "deny") return;
+    let dismissed = 0;
+    const onAnswer = (picked: string | undefined) => {
       if (!raised.has(approval.id)) return;
+      let action: "allow" | "deny";
+      if (picked === "allow" || picked === "deny") action = picked;
+      else {
+        // Dismissed: the other stays open. Dismissed everywhere: nobody will answer, so the call
+        // is denied (fail-closed) rather than left waiting where the user can no longer see it.
+        dismissed += 1;
+        if (dismissed < entries.length) return;
+        action = "deny";
+      }
+      // Answered: the call goes on (or is refused), and the other leaves.
       security.answer(approval.id, action);
       dismiss(approval.id);
     };
