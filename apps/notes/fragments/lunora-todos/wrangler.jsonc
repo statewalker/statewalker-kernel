@@ -1,0 +1,19 @@
+// The server half of lunora-todos (statewalker/statewalker-root#532): Lunora's todo-app Worker, as
+// Lunora builds it for celld, behind one fragment DO. `FRAGMENT` (at
+// `idFromName("org.statewalker.lunora-todos")`, reached at `/fragments/org.statewalker.lunora-todos/`)
+// hands every request, WebSocket upgrades included, to Lunora's Worker handler; `SHARD` is Lunora's
+// own ShardDO, which keeps the todos.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "org-statewalker-lunora-todos",
+  "main": "server/index.js",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [
+      { "name": "FRAGMENT", "class_name": "LunoraFragment" },
+      { "name": "SHARD", "class_name": "ShardDO" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LunoraFragment", "ShardDO"] }]
+}

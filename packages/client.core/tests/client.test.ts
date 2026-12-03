@@ -357,6 +357,65 @@ describe("servers", () => {
     uninstall = installClient({ commands: fakeBus(), servers: fakeServers().api });
     expect(() => servers.of("../x")).toThrow(ServerPathError);
   });
+
+  // statewalker/statewalker-root#532: a WebSocket to the fragment's own server half (Lunora's live
+  // queries), through the host's connect seam.
+  describe("WebSocket", () => {
+    function withConnect() {
+      const fake = fakeServers();
+      const opened: [string, string | string[] | undefined][] = [];
+      const socket = { readyState: 0 } as unknown as WebSocket;
+      const api = {
+        ...fake.api,
+        connect(url: string, protocols?: string | string[]) {
+          opened.push([url, protocols]);
+          return socket;
+        },
+      };
+      return { api, opened, socket };
+    }
+
+    it("opens a socket inside the fragment's base through the host, ws or http", () => {
+      const { api, opened, socket } = withConnect();
+      uninstall = installClient({ commands: fakeBus(), servers: api });
+      const WS = servers.of("org.example.notes").WebSocket;
+      expect(new WS("ws://app.test/notes/fragments/org.example.notes/_lunora/ws?x=1", "p")).toBe(
+        socket,
+      );
+      new WS("http://app.test/notes/fragments/org.example.notes/live");
+      expect(opened).toEqual([
+        ["ws://app.test/notes/fragments/org.example.notes/_lunora/ws?x=1", "p"],
+        ["ws://app.test/notes/fragments/org.example.notes/live", undefined],
+      ]);
+      expect(WS.OPEN).toBe(1);
+      expect(WS.CLOSED).toBe(3);
+    });
+
+    it("refuses a socket outside the fragment's base, sending nothing", () => {
+      const { api, opened } = withConnect();
+      uninstall = installClient({ commands: fakeBus(), servers: api });
+      const WS = servers.of("org.example.notes").WebSocket;
+      for (const url of [
+        "ws://app.test/notes/fragments/org.example.other/ws",
+        "ws://evil.example/notes/fragments/org.example.notes/ws",
+        "ws://app.test/notes/fragments/org.example.notes/../org.example.other/ws",
+        "wss://app.test/notes/fragments/org.example.notes/ws",
+      ])
+        expect(() => new WS(url), url).toThrow(ServerPathError);
+      expect(opened).toEqual([]);
+    });
+
+    it("refuses on a host without sockets, and before the install", () => {
+      const WS = servers.of("org.example.notes").WebSocket;
+      expect(() => new WS("ws://app.test/notes/fragments/org.example.notes/ws")).toThrow(
+        ClientApiError,
+      );
+      uninstall = installClient({ commands: fakeBus(), servers: fakeServers().api });
+      expect(() => new WS("ws://app.test/notes/fragments/org.example.notes/ws")).toThrow(
+        ClientApiError,
+      );
+    });
+  });
 });
 
 describe("points", () => {

@@ -67,10 +67,12 @@ async function send(answer, response) {
  *
  * `options.launch`: served as `/launch.json` instead of the built file (which launch configuration
  * the page runs). `options.handle`: asked first for every request (a web `Request`); its `Response`
- * is the answer, `undefined` leaves the request to the files.
+ * is the answer, `undefined` leaves the request to the files. `options.upgrade`: takes an HTTP
+ * upgrade (a WebSocket), given as a web `Request` and the Node request, socket and head; without
+ * it, or when it does not take one, the socket is closed.
  * @param {string} root
  * @param {number} [port]
- * @param {{ launch?: object; handle?: (request: Request) => Promise<Response | undefined> }} [options]
+ * @param {import("./static-server.d.mts").StaticServerOptions} [options]
  * @returns {Promise<{ url: string; close(): Promise<void> }>}
  */
 export async function serveStatic(root, port = 0, options = {}) {
@@ -118,6 +120,20 @@ export async function serveStatic(root, port = 0, options = {}) {
     } catch {
       response.writeHead(404, { "content-type": "text/plain" }).end("not found");
     }
+  });
+  server.on("upgrade", (request, socket, head) => {
+    socket.on("error", () => socket.destroy());
+    if (!options.upgrade) return socket.destroy();
+    // Inside the promise: a request toRequest cannot read (a malformed Host) closes this socket,
+    // not the server.
+    Promise.resolve()
+      .then(() => options.upgrade(toRequest(request), { request, socket, head }))
+      .then(
+        (taken) => {
+          if (!taken) socket.destroy();
+        },
+        () => socket.destroy(),
+      );
   });
   // A port in use (EADDRINUSE) rejects, instead of leaving the caller waiting.
   await new Promise((done, fail) => {

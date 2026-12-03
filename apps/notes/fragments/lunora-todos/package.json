@@ -1,0 +1,9 @@
+{
+  "$comment": "Read only by `lunora codegen`, which takes its import prefix (lunorash/*) from the dependencies here. Not a workspace package: the dependency is apps/notes' own (catalog, pinned).",
+  "name": "@statewalker/lunora-todos.fragment",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "lunorash": "1.0.0-alpha.483"
+  }
+}

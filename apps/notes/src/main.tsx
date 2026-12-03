@@ -119,6 +119,17 @@ const platform = await boot({
           ready,
           // Each request to the fragment's home, as the route table says.
           fetch: async (request) => fetch(await placement.route(request)),
+          // A socket to a server half (statewalker-root#532): in this origin through the router
+          // ServiceWorker to the shard pool, on a server host a WebSocket to the fragment's home.
+          connect: (url, protocols) => {
+            if (launch.fragments === "browser") {
+              const pool = window.fragmentServers;
+              if (!pool) throw new Error("the server halves have not started");
+              return pool.socket(url, protocols);
+            }
+            const http = url.replace(/^ws/, "http");
+            return new WebSocket(placement.routeUrl(http).replace(/^http/, "ws"), protocols);
+          },
         },
         // In this origin, the server halves start once the kernel has the app's fragments,
         // before their client halves activate: a fragment is active once its server half runs,

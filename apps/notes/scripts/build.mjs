@@ -169,12 +169,26 @@ function tailwind(input, output) {
   });
 }
 
+/**
+ * A fragment made from a Lunora app (lunora-todos, statewalker/statewalker-root#532): Lunora's
+ * codegen first (its server half imports lunora/_generated/), then the fragment's own generator
+ * (its manifest and commands, from the app's OpenAPI document).
+ */
+function generateLunora(source) {
+  if (!existsSync(join(source, "lunora.config.ts"))) return;
+  const bin = join(ROOT, "node_modules", ".bin", "lunora");
+  // Its advisories go to stderr on every run; a failure throws with them.
+  execFileSync(bin, ["codegen", "--quiet"], { cwd: source, stdio: "pipe" });
+  execFileSync(process.execPath, [join(source, "generate.mjs")], { cwd: source, stdio: "inherit" });
+}
+
 async function buildFragments() {
   const ids = [];
   const fragments = join(ROOT, "fragments");
   for (const folder of readdirSync(fragments, { withFileTypes: true })) {
     if (!folder.isDirectory()) continue;
     const source = join(fragments, folder.name);
+    generateLunora(source);
     const manifest = parseJsonc(readFileSync(join(source, "fragment.jsonc"), "utf8")).value;
     const out = join(DIST, "archives", manifest.id);
     for (const file of readdirSync(source)) {
@@ -279,6 +293,9 @@ async function buildFragmentHost() {
       minify: true,
       sourcemap: true,
       target: "es2022",
+      // Workers: no document for Vite's preload helper, which a dynamic import would otherwise
+      // run (CellB's nodejs_compat modules load that way: lunora-todos, statewalker-root#532).
+      modulePreload: false,
       rolldownOptions: {
         input: {
           "fragments-sw": join(ROOT, "src", "fragments-sw.ts"),

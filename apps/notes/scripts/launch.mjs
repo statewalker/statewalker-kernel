@@ -48,6 +48,7 @@ import { dirname, join } from "node:path";
 import { APP_NAME, APP_PACKAGE, APP_ROOT } from "./app-root.mjs";
 import { answerPlacement, placementOf, readPlacementRecord } from "./placement.mjs";
 import { serveStatic } from "./static-server.mjs";
+import { bridgeUpgrade } from "./ws-bridge.mjs";
 
 const ROOT = APP_ROOT;
 /** Headers of one connection, never forwarded to the next (RFC 9110 §7.6.1), and `host`. */
@@ -790,6 +791,20 @@ export async function launch(mode, options = {}) {
         fragments: "server",
         ...(peerId ? { peerId } : {}),
         ...(jobs ? { bindings: ["host-jobs"] } : {}),
+      },
+      // A WebSocket to a server half (statewalker-root#532), from this app's pages only (an
+      // allowed origin's too): the fragment host answers the upgrade, its socket bridged to the
+      // page's. 503 for a disabled fragment, 404 for one it does not hold, as for requests.
+      upgrade: async (request, raw) => {
+        if (!fragmentOf(new URL(request.url).pathname, peerId)) return false;
+        const origin = request.headers.get("origin");
+        const own = `http://${request.headers.get("host")}`;
+        if (
+          fromElsewhere(request, allowed) ||
+          (origin !== null && origin !== own && !allowed.has(origin))
+        )
+          return bridgeUpgrade(raw, refusedElsewhere());
+        return bridgeUpgrade(raw, await host.fetch(request));
       },
       handle: async (request) => {
         const endpoint = await answerEndpoints(request, { mode, peerId, relay, bindings });

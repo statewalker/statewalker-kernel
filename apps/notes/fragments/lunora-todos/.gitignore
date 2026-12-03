@@ -1,0 +1,3 @@
+# Written by `lunora codegen` (apps/notes' build runs it).
+lunora/_generated
+lunora/.lunora-schema.json
