@@ -64,6 +64,13 @@ import {
   refusePlacement,
 } from "./placement.mjs";
 import { createRelay } from "./relay.mjs";
+import {
+  KEY_HEADER,
+  keyHeaderValue,
+  newFragmentKey,
+  sealedVars,
+  writeSealedProject,
+} from "./sealed-vars.mjs";
 import { serveStatic } from "./static-server.mjs";
 import { bridgeToUpstream, bridgeUpgrade } from "./ws-bridge.mjs";
 
@@ -346,8 +353,9 @@ function versionDirs({ dir, version }) {
 
 /** The server half in `dir`'s wrangler.jsonc, or undefined. */
 function wranglerConfig(dir) {
-  if (!dir || !existsSync(join(dir, "wrangler.jsonc"))) return undefined;
-  return parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).value;
+  const file = ["wrangler.jsonc", "wrangler.json"].find((f) => dir && existsSync(join(dir, f)));
+  if (!file) return undefined;
+  return parseJsonc(readFileSync(join(dir, file), "utf8")).value;
 }
 
 /** The class migrations of the server half in `dir` (its wrangler.jsonc's `migrations`). */
@@ -425,6 +433,109 @@ async function answerRemoveData(request, id, known, remove, allowed = NO_ORIGINS
       headers: { "content-type": "text/plain" },
     });
   }
+}
+
+/**
+ * `POST /_launch/fragments/<id>/secrets` `{ bindings }`: a fragment's secrets, sent by a page of the
+ * app from its vault (statewalker/statewalker-platform#103, #111). The host keeps them in memory
+ * and loads that one server half again with them (scripts/sealed-vars.mjs), its data kept. An
+ * empty set (the vault locked, the values cleared) loads it again without them. The answer never
+ * holds a value.
+ */
+const SECRETS = /^\/_launch\/fragments\/([^/]+)\/secrets$/;
+/** A secret's name, as system.profile's `secrets` point declares it. */
+const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/** The fragment a secrets request names, or undefined for any other request. */
+function secretsRequestOf(request) {
+  const match = SECRETS.exec(new URL(request.url).pathname);
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Runs a secrets request with `set(id, bindings)`, as the app's own pages may ask it. */
+async function answerSecrets(request, id, known, set, allowed = NO_ORIGINS) {
+  if (fromElsewhere(request, allowed)) return refusedElsewhere();
+  if (request.method !== "POST")
+    return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
+  if (simplePost(request)) return refusedSimple();
+  if (!known(id))
+    return new Response(`no fragment "${id}" on this host`, {
+      status: 404,
+      headers: { "content-type": "text/plain" },
+    });
+  const bindings = (await request.json().catch(() => undefined))?.bindings;
+  if (
+    !bindings ||
+    typeof bindings !== "object" ||
+    Array.isArray(bindings) ||
+    !Object.entries(bindings).every(([k, v]) => SECRET_NAME.test(k) && typeof v === "string")
+  )
+    return new Response("the body holds no bindings: { bindings: { NAME: value } }", {
+      status: 400,
+      headers: { "content-type": "text/plain" },
+    });
+  try {
+    const { reloaded } = await set(id, { ...bindings });
+    return Response.json({ fragment: id, names: Object.keys(bindings).sort(), reloaded });
+  } catch (error) {
+    return new Response(`${id}: its secrets were not applied: ${error?.message ?? error}`, {
+      status: 500,
+      headers: { "content-type": "text/plain" },
+    });
+  }
+}
+
+/**
+ * The secrets a server host holds, in memory only: each fragment's bindings and its key, and the
+ * folder of the projects it generates for them (ciphertext only, removed on close).
+ */
+function createSecretsStore() {
+  const bindings = new Map();
+  const keys = new Map();
+  let root;
+  return {
+    has: (id) => (bindings.get(id) ? Object.keys(bindings.get(id)).length > 0 : false),
+    set(id, values) {
+      if (Object.keys(values).length) bindings.set(id, values);
+      else bindings.delete(id);
+    },
+    clear: (id) => void bindings.delete(id),
+    /** `request`'s headers with the fragment's key, when it has secrets, and no key from outside. */
+    headers(id, headers) {
+      const out = new Headers(headers);
+      out.delete(KEY_HEADER);
+      if (id !== undefined && this.has(id)) {
+        if (!keys.has(id)) keys.set(id, newFragmentKey());
+        out.set(KEY_HEADER, keyHeaderValue(keys.get(id)));
+      }
+      return out;
+    },
+    /**
+     * The folder a server half with secrets runs from (`dir`'s project, its secrets sealed), or
+     * `dir` itself when it has none.
+     */
+    async project(id, dir, reserved = []) {
+      if (!this.has(id)) return dir;
+      if (!keys.has(id)) keys.set(id, newFragmentKey());
+      const config = wranglerConfig(dir);
+      if (!config) throw new Error(`${id}: no wrangler.jsonc in ${dir}`);
+      root ??= mkdtempSync(join(tmpdir(), "notes-sealed-"));
+      const out = join(root, id);
+      rmSync(out, { recursive: true, force: true });
+      const vars = await sealedVars(id, config, bindings.get(id), keys.get(id), reserved);
+      return writeSealedProject(out, { id, dir, config, vars });
+    },
+    close() {
+      if (root) rmSync(root, { recursive: true, force: true });
+      bindings.clear();
+      keys.clear();
+    },
+  };
 }
 
 /** `/fragments/<id>/…`, or `/peers/<peerId>/fragments/<id>/…` naming this host: the fragment's. */
@@ -655,6 +766,9 @@ async function celldDev({ id, dir }, { persistTo, secret }) {
   mkdirSync(project, { recursive: true });
   const wranglerBin = join(ROOT, "node_modules", ".bin", "wrangler");
   const bundled = join(project, "bundle");
+  // Bundled afresh each start: the file is named after the entry, which differs for a server half
+  // with secrets (scripts/sealed-vars.mjs), so an earlier bundle must not be the one celld runs.
+  rmSync(bundled, { recursive: true, force: true });
   await new Promise((done, failed) => {
     const run = spawnGroup(wranglerBin, ["deploy", "--dry-run", "--outdir", bundled], {
       cwd: dir,
@@ -668,14 +782,16 @@ async function celldDev({ id, dir }, { persistTo, secret }) {
           ),
     );
   });
-  const source = parseJsonc(readFileSync(join(dir, "wrangler.jsonc"), "utf8")).value;
+  const source = wranglerConfig(dir);
+  const bundle = readdirSync(bundled).find((f) => /\.m?js$/.test(f));
+  if (!bundle) throw new Error(`wrangler wrote no bundle of ${id} for celld`);
   const { main: _main, $schema: _schema, ...config } = source;
   writeFileSync(
     join(project, "wrangler.json"),
     JSON.stringify(
       {
         ...config,
-        main: "bundle/index.js",
+        main: `bundle/${bundle}`,
         vars: { ...(config.vars ?? {}), ...(secret ? { LAUNCH_SECRET: secret } : {}) },
       },
       null,
@@ -778,8 +894,11 @@ export async function launch(mode, options = {}) {
     }
     /** What CellB could not apply when it last loaded each server half. */
     const unsupported = new Map();
+    // Each fragment's secrets, as this app's pages send them (#103): in memory only.
+    const secrets = createSecretsStore();
     const add = async (id) => {
-      const added = await host.add(id, /** @type {string} */ (dirs.get(id)));
+      const dir = /** @type {string} */ (dirs.get(id));
+      const added = await host.add(id, await secrets.project(id, dir));
       unsupported.set(id, added.unsupported);
       if (added.unsupported.length)
         console.warn(`${id}: unsupported: ${added.unsupported.join("; ")}`);
@@ -792,6 +911,7 @@ export async function launch(mode, options = {}) {
     const removeData = (id) =>
       serial(id, async () => {
         await host.remove(id, { withData: true });
+        secrets.clear(id);
         if (running.delete(id)) saveVersions();
         dirs.set(id, offered.get(id)?.dir);
         await add(id);
@@ -819,6 +939,19 @@ export async function launch(mode, options = {}) {
         const added = await add(id);
         if (disabled) await host.disable(id);
         return { version, unsupported: added.unsupported };
+      });
+    // A fragment's secrets changed: its server half loaded again with them, its data kept, a
+    // disabled one kept disabled, at the version it runs. One this host does not run is left
+    // alone (it keeps them for when it starts here).
+    const setSecrets = (id, bindings) =>
+      serial(id, async () => {
+        secrets.set(id, bindings);
+        const state = host.state(id);
+        if (state === undefined) return { reloaded: false };
+        await host.remove(id);
+        await add(id);
+        if (state === "disabled") await host.disable(id);
+        return { reloaded: true };
       });
     // What runs from the start, as placement left it (scripts/placement.mjs): the fragments moved
     // here too, not those moved away for good, nor data handed over to another host (it waits,
@@ -857,6 +990,8 @@ export async function launch(mode, options = {}) {
         fragments: "server",
         // It runs the version of a server half an upgrade or a rollback swaps in (#262).
         versions: true,
+        // It takes each fragment's secrets from the page (#103).
+        secrets: true,
         ...(peerId ? { peerId } : {}),
         ...(jobs ? { bindings: ["host-jobs"] } : {}),
       },
@@ -872,7 +1007,9 @@ export async function launch(mode, options = {}) {
           (origin !== null && origin !== own && !allowed.has(origin))
         )
           return bridgeUpgrade(raw, refusedElsewhere());
-        return bridgeUpgrade(raw, await host.fetch(request));
+        const target = fragmentOf(new URL(request.url).pathname, peerId)?.id;
+        const headers = secrets.headers(target, request.headers);
+        return bridgeUpgrade(raw, await host.fetch(new Request(request, { headers })));
       },
       handle: async (request) => {
         const endpoint = await answerEndpoints(request, { mode, peerId, relay, bindings });
@@ -892,11 +1029,24 @@ export async function launch(mode, options = {}) {
         const swapping = versionRequestOf(request);
         if (swapping !== undefined)
           return withCors(await answerVersion(request, swapping, swap, allowed), origin);
+        const keeping = secretsRequestOf(request);
+        if (keeping !== undefined)
+          return withCors(
+            await answerSecrets(request, keeping, (id) => dirs.has(id), setSecrets, allowed),
+            origin,
+          );
         const placement = placementOf(request);
         if (placement) {
           if (simplePost(request)) return refusedSimple();
           return withCors(
-            await answerPlacement(request, placement, { host, offered, serial, dataDir: data }),
+            await answerPlacement(request, placement, {
+              host,
+              offered,
+              serial,
+              dataDir: data,
+              // Added back by a Move, a server half keeps the secrets the page sent (#103).
+              project: (id, dir) => secrets.project(id, dir),
+            }),
             origin,
           );
         }
@@ -904,12 +1054,10 @@ export async function launch(mode, options = {}) {
         if (simplePost(request)) return withCors(refusedSimple(), origin);
         // A page of an origin this host lets in is one of the app's own here: the fragments'
         // DOs, which take only same-origin pages (system.tasks' queue), see it as one.
-        let forwarded = request;
-        if (origin) {
-          const headers = new Headers(request.headers);
-          headers.set("sec-fetch-site", "same-origin");
-          forwarded = new Request(request, { headers, duplex: "half" });
-        }
+        // The fragment's key goes with each request when it has secrets; one sent from outside never.
+        const headers = secrets.headers(fragmentOf(pathname, peerId)?.id, request.headers);
+        if (origin) headers.set("sec-fetch-site", "same-origin");
+        const forwarded = new Request(request, { headers, duplex: "half" });
         return withCors(await host.fetch(forwarded), origin);
       },
     });
@@ -919,12 +1067,14 @@ export async function launch(mode, options = {}) {
       host,
       setEnabled: (id, on) => (on ? host.enable(id) : host.disable(id)),
       removeData,
+      setSecrets,
       unsupported: (id) => unsupported.get(id) ?? [],
       async close() {
         relay.close();
         await server.close();
         await jobs?.stop();
         await host.close();
+        secrets.close();
       },
     };
   }
@@ -938,6 +1088,8 @@ export async function launch(mode, options = {}) {
       data ?? join(ROOT, ".wrangler", mode === "wrangler" ? "launch-state" : "celld-state");
     // Server halves this launch has disabled: answered 503 here, their Worker never reached.
     const disabled = new Set();
+    // Server halves whose dev server is starting again (their secrets changed): 503 meanwhile.
+    const restarting = new Set();
     /** What every forwarded request carries, and the Workers take nothing without. */
     const secret = randomUUID();
     const fragments = new Map(serverFragments().map((f) => [f.id, f]));
@@ -952,8 +1104,13 @@ export async function launch(mode, options = {}) {
     };
     const versionOf = (id) => running.get(id) ?? fragments.get(id)?.version;
     const dirOf = (id) => versions.get(id)?.get(versionOf(id)) ?? fragments.get(id)?.dir;
-    const start = async (id, dir = dirOf(id)) =>
-      workers.set(id, await devServer({ id, dir }, { persistTo: state, secret }));
+    // Each fragment's secrets, as this app's pages send them (#111): in memory only, sealed in the
+    // project its dev server runs (scripts/sealed-vars.mjs). LAUNCH_SECRET is never replaced.
+    const secrets = createSecretsStore();
+    const start = async (id, dir = dirOf(id)) => {
+      const project = await secrets.project(id, dir, ["LAUNCH_SECRET"]);
+      workers.set(id, await devServer({ id, dir: project }, { persistTo: state, secret }));
+    };
     const stop = async (id) => {
       await workers.get(id)?.close();
       workers.delete(id);
@@ -966,6 +1123,7 @@ export async function launch(mode, options = {}) {
       serial(id, async () => {
         await stop(id);
         rmSync(join(state, id), { recursive: true, force: true });
+        secrets.clear(id);
         if (running.delete(id)) saveVersions();
         await start(id);
       });
@@ -1025,12 +1183,33 @@ export async function launch(mode, options = {}) {
         }
         return { version, unsupported: [] };
       });
+    // A fragment's secrets changed: its dev server started again with them, on the same state, at
+    // the version it runs; a disabled one stays disabled (this launch answers 503 for it).
+    const setSecrets = (id, bindings) =>
+      serial(id, async () => {
+        secrets.set(id, bindings);
+        if (!workers.has(id)) return { reloaded: false };
+        // Answered 503 meanwhile, as a reloading server half is under the other hosts.
+        restarting.add(id);
+        try {
+          await stop(id);
+          await start(id);
+        } finally {
+          restarting.delete(id);
+        }
+        return { reloaded: true };
+      });
     const stopWorkers = async () => {
       for (const w of workers.values()) await w.close();
     };
     // A server half this launch cannot reach: 503 when disabled, 404 when it does not hold it.
     const unavailable = (id) => {
       const worker = workers.get(id);
+      if (restarting.has(id))
+        return new Response(`fragment "${id}" is starting again`, {
+          status: 503,
+          headers: { "content-type": "text/plain", "retry-after": "1" },
+        });
       if (worker && disabled.has(id))
         return new Response(`fragment "${id}" is disabled`, {
           status: 503,
@@ -1054,6 +1233,8 @@ export async function launch(mode, options = {}) {
           // the class migrations its runtime applies (celld: new SQLite classes only).
           versions: true,
           ...(RUNTIME_MIGRATIONS[mode] ? { classMigrations: RUNTIME_MIGRATIONS[mode] } : {}),
+          // It takes each fragment's secrets from the page (#111).
+          secrets: true,
           ...(peerId ? { peerId } : {}),
         },
         // A WebSocket to a server half (statewalker-platform#121), from this app's pages only, with
@@ -1073,7 +1254,11 @@ export async function launch(mode, options = {}) {
           return bridgeToUpstream(
             raw,
             `${worker.base.replace(/^http/, "ws")}${target.path}${url.search}`,
-            { headers: { "x-launch-secret": secret } },
+            {
+              headers: Object.fromEntries(
+                secrets.headers(target.id, { "x-launch-secret": secret }).entries(),
+              ),
+            },
           );
         },
         handle: async (request) => {
@@ -1084,6 +1269,9 @@ export async function launch(mode, options = {}) {
             return answerRemoveData(request, removing, (id) => fragments.has(id), removeData);
           const swapping = versionRequestOf(request);
           if (swapping !== undefined) return answerVersion(request, swapping, swap);
+          const keeping = secretsRequestOf(request);
+          if (keeping !== undefined)
+            return answerSecrets(request, keeping, (id) => fragments.has(id), setSecrets);
           // No Move to or from this host (statewalker/statewalker-platform#112): said, not a 404.
           const placement = placementOf(request);
           if (placement) return refusePlacement(request, placement, mode);
@@ -1096,7 +1284,7 @@ export async function launch(mode, options = {}) {
           if (refused) return refused;
           const worker = workers.get(target.id);
           // Hop-by-hop headers are this connection's, not the next one's (fetch refuses some).
-          const forwarded = new Headers(request.headers);
+          const forwarded = secrets.headers(target.id, request.headers);
           for (const name of HOP_BY_HOP) forwarded.delete(name);
           forwarded.set("x-launch-secret", secret);
           const answer = await fetch(`${worker.base}${target.path}${url.search}`, {
@@ -1127,6 +1315,7 @@ export async function launch(mode, options = {}) {
       /** Each server half's own dev server address (for tests: it answers this server only). */
       workerBases: () => new Map([...workers].map(([id, w]) => [id, w.base])),
       removeData,
+      setSecrets,
       // The launch applies the class migrations itself, or refuses the version (dev-migrations.mjs).
       unsupported: () => [],
       async setEnabled(id, on) {
@@ -1138,6 +1327,7 @@ export async function launch(mode, options = {}) {
         relay.close();
         await server.close();
         await stopWorkers();
+        secrets.close();
       },
     };
   }

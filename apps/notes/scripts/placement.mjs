@@ -109,9 +109,15 @@ export function refusePlacement(request, target, mode) {
  *   offered: Map<string, { dir: string; version: string }>;
  *   serial: (id: string, run: () => Promise<Response>) => Promise<Response>;
  *   dataDir?: string;
- * }} context
+ *   project?: (id: string, dir: string) => Promise<string>;
+ * }} context `project`: the folder a server half is added from (the launch's, with its secrets
+ *   sealed: statewalker/statewalker-platform#103); its own folder by default.
  */
-export async function answerPlacement(request, target, { host, offered, serial, dataDir }) {
+export async function answerPlacement(
+  request,
+  target,
+  { host, offered, serial, dataDir, project = async (_id, dir) => dir },
+) {
   if (target.action === "host") {
     if (request.method !== "GET") return text(405, "method not allowed");
     return Response.json({
@@ -167,7 +173,7 @@ export async function answerPlacement(request, target, { host, offered, serial, 
           if (host.state(id) !== undefined) return text(409, `${id} is already on this host`);
           if ((await host.exportData(id)).length > 0 || host.handedOver(id))
             return text(409, `${id} already has data on this host`);
-          const added = await host.add(id, source.dir);
+          const added = await host.add(id, await project(id, source.dir));
           if (added.unsupported.length > 0) {
             await host.remove(id, { withData: true });
             return text(
@@ -216,7 +222,7 @@ export async function answerPlacement(request, target, { host, offered, serial, 
           if (host.state(id) === undefined) {
             const source = offered.get(id);
             if (!source) return text(404, `this host offers no fragment "${id}"`);
-            await host.add(id, source.dir);
+            await host.add(id, await project(id, source.dir));
           }
           return Response.json({ id, state: host.state(id) });
         }

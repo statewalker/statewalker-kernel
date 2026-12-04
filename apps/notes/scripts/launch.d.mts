@@ -22,6 +22,15 @@ export interface Launched {
    */
   readonly removeData?: (id: string) => Promise<void>;
   /**
+   * A fragment's secrets on this host (node, wrangler, celld), as `POST
+   * /_launch/fragments/<id>/secrets` sets them: kept in memory, the server half loaded again with
+   * them sealed (scripts/sealed-vars.mjs), its data kept. An empty set removes them.
+   */
+  readonly setSecrets?: (
+    id: string,
+    bindings: Record<string, string>,
+  ) => Promise<{ reloaded: boolean }>;
+  /**
    * What the host could not apply when it last loaded a server half, a migration among them (node:
    * CellB's lines; wrangler and celld apply them or refuse the version, so none).
    */

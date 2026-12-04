@@ -65,6 +65,12 @@ export interface LaunchConfig {
    * every key.
    */
   readonly classMigrations?: readonly string[];
+  /**
+   * `server` only: the server takes each fragment's secrets from the page (`POST
+   * /_launch/fragments/<id>/secrets`, statewalker/statewalker-platform#103 and #111; `node`,
+   * `wrangler`, `celld`). Without it, the page sends none and server halves get none.
+   */
+  readonly secrets?: boolean;
 }
 
 /** The archive a profile records for fragment `id`, as `startFragmentServers` asks for it. */
