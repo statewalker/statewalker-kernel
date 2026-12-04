@@ -31,6 +31,7 @@ import {
   recordedArchiveOf,
 } from "./fragment-servers.js";
 import { createPlacement, type FragmentRoute, type Placement, ROUTES_KEY } from "./placement.js";
+import { type ServerSecrets, sendServerSecrets } from "./server-secrets.js";
 import { createTabSignals, type TabSignals } from "./tab-signals.js";
 import { bindLayoutToUrl } from "./url-layout.js";
 
@@ -38,6 +39,8 @@ declare global {
   interface Window {
     /** The signals between the app's open tabs (statewalker/statewalker-platform#131). */
     tabSignals?: TabSignals;
+    /** The secrets this tab sends to a server host (launch.json `secrets`). */
+    serverSecrets?: ServerSecrets;
   }
 }
 
@@ -282,8 +285,17 @@ const platform = await boot({
               },
             }
           : {
-              started: (k: Kernel) => {
+              started: (
+                k: Kernel,
+                system: { readonly secrets: FragmentSecrets; readonly profile: ProfileStore },
+              ) => {
                 serverKernel = k;
+                // Each fragment's secrets, sent from this tab's vault to the server (#103, #111).
+                if (launch.secrets)
+                  window.serverSecrets = sendServerSecrets(system.secrets, {
+                    base,
+                    local: (id) => placement.routeOf(id) === "local",
+                  });
               },
               ...(launch.versions
                 ? {

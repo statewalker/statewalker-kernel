@@ -13,6 +13,7 @@ const RUNTIME_SUITE = [
   "tests/upgrade.e2e.test.ts",
   "tests/upgrade-tabs.e2e.test.ts",
   "tests/move-hosts.e2e.test.ts",
+  "tests/secrets.e2e.test.ts",
 ];
 const runtimeSuite = process.env.NOTES_SUITE === "runtimes";
 
