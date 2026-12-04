@@ -14,6 +14,11 @@
 //
 // Files travel as `[path, base64]`. A move copies them without transforming them: the host it goes
 // to must offer the same version of the fragment.
+//
+// Only `node` hosts take part in a Move (statewalker/statewalker-platform#112): `host.json` says so
+// (`placement: true`), and the page asks both hosts before the first step. The `wrangler` and
+// `celld` launches describe themselves with `placement: false` and refuse every step
+// (`refusePlacement`); the `browser` launch has no server to ask.
 
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -72,6 +77,29 @@ const text = (status, message) =>
 const b64 = (bytes) => Buffer.from(bytes).toString("base64");
 const unb64 = (s) => new Uint8Array(Buffer.from(s, "base64"));
 
+/** Why a launch configuration other than `node` cannot take part in a Move. */
+export const cannotPlace = (mode) =>
+  `this host (${mode} launch configuration) cannot take part in a Move: only node hosts do`;
+
+/**
+ * Answers a placement request on a host that cannot do placement (the `wrangler` and `celld`
+ * launches): `host.json` says so to any page (`placement: false`: it holds nothing else), and
+ * every step is refused (501), for a page that skips asking.
+ * @param {Request} request
+ * @param {{ action: string; id?: string }} target
+ * @param {string} mode
+ */
+export function refusePlacement(request, target, mode) {
+  if (target.action === "host") {
+    if (request.method !== "GET") return text(405, "method not allowed");
+    return Response.json(
+      { runtime: mode, launch: mode, placement: false, reason: cannotPlace(mode) },
+      { headers: { "access-control-allow-origin": "*", "cache-control": "no-store" } },
+    );
+  }
+  return text(501, cannotPlace(mode));
+}
+
 /**
  * Answers a placement request for a fragment host.
  * @param {Request} request
@@ -88,6 +116,8 @@ export async function answerPlacement(request, target, { host, offered, serial, 
     if (request.method !== "GET") return text(405, "method not allowed");
     return Response.json({
       runtime: "cellb-node",
+      launch: "node",
+      placement: true,
       fragments: Object.fromEntries(
         host.ids().map((id) => [
           id,

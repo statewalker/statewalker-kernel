@@ -59,6 +59,7 @@ const placement: Placement = createPlacement({
   base: base.href,
   profile: routesProfile,
   routes: (routesProfile.get(ROUTES_KEY) ?? {}) as Record<string, FragmentRoute>,
+  launch: launch.fragments,
   version: (id) =>
     platform?.kernel.slots.getSnapshot(platform.slots.installed).get(id)?.manifest.version,
 });

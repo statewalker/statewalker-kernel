@@ -14,6 +14,9 @@
 // A move copies data without transforming it: both hosts run the same version of the fragment.
 //
 // Each host does its own part under `/_launch/` (scripts/placement.mjs); the page runs the steps.
+// Only `node` hosts can (statewalker/statewalker-platform#112): before the first step, the page asks
+// both hosts' `/_launch/host.json` for `placement: true`, and refuses a Move whose source or target
+// lacks it, naming that host and its launch configuration, with nothing done anywhere.
 
 declare global {
   interface Window {
@@ -90,6 +93,11 @@ export function createPlacement(options: {
   readonly fetch?: (request: Request) => Promise<Response>;
   /** The routes read from the profile at start (it may answer asynchronously). */
   readonly routes?: Readonly<Record<string, FragmentRoute>>;
+  /**
+   * The launch configuration serving this page (launch.json's `fragments`: `browser`, `server`…),
+   * naming the local host when it has no host description of its own (a `browser` launch).
+   */
+  readonly launch?: string;
 }): Placement {
   const send = options.fetch ?? ((r: Request) => fetch(r));
   let table: Record<string, FragmentRoute> = { ...(options.routes ?? {}) };
@@ -125,6 +133,42 @@ export function createPlacement(options: {
         response.status,
       );
     return (await response.json()) as Record<string, unknown>;
+  }
+  /**
+   * Refuses, naming it, a host that cannot take part in a Move: one whose `/_launch/host.json` does
+   * not say `placement: true` (a `wrangler` or `celld` launch says `false`; a `browser` launch has
+   * none), or cannot be reached.
+   */
+  async function canPlace(host: FragmentRoute["host"]): Promise<void> {
+    const home = homeOf(host);
+    const cannot = (launch: string | undefined) =>
+      new PlacementError(
+        `${home} (${launch ?? "no placement"}) cannot take part in a Move: only node hosts do`,
+        501,
+      );
+    let response: Response;
+    try {
+      response = await send(new Request(new URL("_launch/host.json", home)));
+    } catch (error) {
+      throw new PlacementError(
+        `${home} cannot be reached to take part in a Move: ${(error as Error)?.message ?? error}`,
+      );
+    }
+    const local = host === "local" ? options.launch : undefined;
+    if (response.status === 404) throw cannot(local);
+    if (!response.ok)
+      throw new PlacementError(
+        `${home}: ${(await response.text()) || response.statusText}`,
+        response.status,
+      );
+    let description: { placement?: unknown; launch?: unknown } | undefined;
+    try {
+      description = (await response.json()) as typeof description;
+    } catch {
+      description = undefined;
+    }
+    if (description?.placement === true) return;
+    throw cannot(typeof description?.launch === "string" ? description.launch : local);
   }
   const at = (id: string, action: string) => `fragments/${encodeURIComponent(id)}/${action}`;
 
@@ -191,6 +235,9 @@ export function createPlacement(options: {
         throw new PlacementError(`${id} has a Move not confirmed yet: confirm it or roll it back`);
       const version = options.version(id);
       if (!version) throw new PlacementError(`${id} is not installed`);
+      // Both hosts take part in a Move, or nothing of it starts (statewalker-platform#112).
+      await canPlace(from);
+      await canPlace(to);
       // Bindings and version: the host it goes to installs it, disabled, or says why it cannot.
       await step(to, at(id, "install"), { version });
       let exported = false;
