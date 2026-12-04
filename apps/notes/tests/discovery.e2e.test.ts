@@ -355,6 +355,45 @@ for (const mode of ["browser", "node", "wrangler"] as const) {
       await page.context().close();
     }, 120_000);
 
+    // statewalker/statewalker-platform#134: the relay drops a page that has gone within seconds,
+    // whether or not the server has seen its socket close, and a request sent to it does not wait
+    // out the relay's 30 s timeout. One request each, no poll.
+    const needsPage = () =>
+      fetch(new URL("fragments/.well-known/index.json", app.url), {
+        headers: { authorization: "Bearer x" },
+      });
+
+    it.skipIf(mode === "browser")(
+      "answers 503 within 6 s of its only page closing, with one request",
+      async () => {
+        const page = await open(app);
+        await page.context().close();
+        const closed = Date.now();
+        expect((await needsPage()).status).toBe(503);
+        expect(Date.now() - closed).toBeLessThan(6_000);
+      },
+      60_000,
+    );
+
+    it.skipIf(mode === "browser")(
+      "answers 503 within 6 s for a page that went silent with its stream still open",
+      async () => {
+        const page = await open(app);
+        // Paused in the debugger (at its next statement: the next event), the page runs nothing
+        // while its connections stay open: gone, as far as the relay can tell, without its socket
+        // closing (the case the old relay waited 30 s on).
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("Debugger.enable");
+        await cdp.send("Debugger.pause");
+        const frozen = Date.now();
+        const answer = await needsPage();
+        expect(answer.status, await answer.text()).toBe(503);
+        expect(Date.now() - frozen).toBeLessThan(6_000);
+        await page.context().close();
+      },
+      60_000,
+    );
+
     it.skipIf(mode === "browser")(
       "answers 503 for what needs a page when none is open",
       async () => {
