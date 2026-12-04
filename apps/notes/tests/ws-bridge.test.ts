@@ -173,7 +173,10 @@ describe("the wrangler and celld launches' upgrade path", () => {
     const [handshake] = upstream.handshakes;
     expect(handshake?.url).toBe("/fragments/x/_lunora/ws?shard=1");
     expect(handshake?.headers["x-launch-secret"]).toBe(SECRET);
-    expect(handshake?.headers["sec-websocket-protocol"]?.split(/, */)).toEqual(["lunora.v1", "other"]);
+    expect(handshake?.headers["sec-websocket-protocol"]?.split(/, */)).toEqual([
+      "lunora.v1",
+      "other",
+    ]);
     expect(handshake?.headers.cookie).toBe("a=b");
     expect(handshake?.headers["keep-alive"]).toBeUndefined();
     expect(handshake?.headers["proxy-authorization"]).toBeUndefined();

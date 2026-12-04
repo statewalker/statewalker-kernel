@@ -22,6 +22,7 @@ dependency of apps/notes only, never of a published package.
 
 The fragment contract did not change. The client API gained `ClientServer.WebSocket` and the host's
 optional `ClientServersHost.connect` (additive). Sockets reach the server half under the `browser`
-launch (the router ServiceWorker hands them to the shard pool) and `node` (the app's server bridges
-the upgrade to CellB's fragment host). Under `wrangler` and `celld` the app's server does not
-forward upgrades: the procedures and commands work, the view gets no live updates.
+launch (the router ServiceWorker hands them to the shard pool), `node` (the app's server bridges
+the upgrade to CellB's fragment host), and `wrangler` and `celld` (the app's server opens a socket
+to the Worker's dev server with the launch's secret and bridges it,
+statewalker/statewalker-platform#121).
