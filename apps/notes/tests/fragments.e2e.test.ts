@@ -200,6 +200,36 @@ for (const mode of runtimes(["browser", "node", "wrangler", "celld"])) {
       await page.context().close();
     }, 120_000);
 
+    // statewalker/statewalker-platform#135: a POST right after the pool's disable resolves answers
+    // 503, never a shard's 404, however the ServiceWorker and the shards interleave (cellb 0.21.1).
+    it.runIf(mode === "browser")(
+      "a POST right after the pool disables the server half answers 503, every time",
+      async () => {
+        const page = await open(app);
+        const before = await notesOf(page);
+        const answers = await page.evaluate(async (id) => {
+          const seen: string[] = [];
+          for (let i = 0; i < 20; i++) {
+            await window.fragmentServers?.pool.disable(id);
+            const res = await fetch(`fragments/${id}/notes`, {
+              method: "POST",
+              body: JSON.stringify({ text: `while disabled ${i}` }),
+              headers: { "content-type": "application/json" },
+            });
+            seen.push(`${res.status} ${await res.text()}`);
+            await window.fragmentServers?.pool.enable(id);
+          }
+          return seen;
+        }, NOTES);
+        expect(answers).toHaveLength(20);
+        expect(answers.filter((a) => !a.startsWith("503 "))).toEqual([]);
+        // None of them reached the DO.
+        expect(await notesOf(page)).toEqual(before);
+        await page.context().close();
+      },
+      180_000,
+    );
+
     it("answers 503 for a disabled fragment without waking its DO; enabled again, it serves", async () => {
       const page = await open(app);
       const before = await notesOf(page);
