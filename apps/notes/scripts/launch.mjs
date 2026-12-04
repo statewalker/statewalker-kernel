@@ -29,8 +29,10 @@
 //   POST /fragments/<id>/.well-known/mcp           | answers from the bus as the caller's
 //   POST /.well-known/mcp                         /  capability allows (src/endpoints.ts)
 //
-// The page holds `GET /_launch/endpoints` (an event stream of `{ id, request }`) and posts each
-// answer to `/_launch/endpoints/<id>`. With no page open, the relayed endpoints answer 503.
+// The page holds `GET /_launch/endpoints` (an event stream of `{ id, request }`, and pings) and posts each
+// answer to `/_launch/endpoints/<id>`, acknowledging what it receives at `<id>/received`; a page
+// gone silent is dropped within seconds (scripts/relay.mjs). With no page open, the relayed
+// endpoints answer 503.
 //
 // `launch(mode, options)` is the same for the tests.
 import { spawn } from "node:child_process";
@@ -56,8 +58,9 @@ import {
   unsupportedMigrations,
 } from "./dev-migrations.mjs";
 import { answerPlacement, placementOf, readPlacementRecord } from "./placement.mjs";
+import { createRelay } from "./relay.mjs";
 import { serveStatic } from "./static-server.mjs";
-import { bridgeUpgrade } from "./ws-bridge.mjs";
+import { bridgeToUpstream, bridgeUpgrade } from "./ws-bridge.mjs";
 
 const ROOT = APP_ROOT;
 /** Headers of one connection, never forwarded to the next (RFC 9110 §7.6.1), and `host`. */
@@ -496,98 +499,9 @@ async function ownDocument(route, mode, bindings) {
 }
 
 const ENDPOINTS_STREAM = "/_launch/endpoints";
-const ENDPOINT_ANSWER = /^\/_launch\/endpoints\/([^/]+)$/;
-const RELAY_TIMEOUT = 30_000;
-
-/**
- * The relay to the app's open pages (statewalker-root#260): each page holds an event stream; a
- * relayed request goes to the page that connected last, and waits for its answer.
- */
-function createRelay() {
-  const pages = [];
-  const waiting = new Map();
-  const encoder = new TextEncoder();
-  return {
-    /** `GET /_launch/endpoints`: the page's event stream. */
-    stream() {
-      let page;
-      const body = new ReadableStream({
-        start(controller) {
-          page = {
-            send: (event) =>
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)),
-            close: () => {
-              try {
-                controller.close();
-              } catch {}
-            },
-          };
-          pages.push(page);
-          controller.enqueue(encoder.encode(": connected\n\n"));
-        },
-        cancel() {
-          const i = pages.indexOf(page);
-          if (i >= 0) pages.splice(i, 1);
-        },
-      });
-      return new Response(body, {
-        headers: {
-          "content-type": "text/event-stream",
-          "cache-control": "no-store",
-          connection: "keep-alive",
-        },
-      });
-    },
-    /** `POST /_launch/endpoints/<id>`: a page's answer. */
-    async answer(id, request) {
-      const pending = waiting.get(id);
-      if (!pending) return new Response("no such request waits", { status: 404 });
-      waiting.delete(id);
-      pending(await request.json());
-      return new Response(null, { status: 204 });
-    },
-    /** A request for the shell, answered by an open page. */
-    async relay(request) {
-      const page = pages[pages.length - 1];
-      if (!page)
-        return new Response("no page of the app is open to answer this request", {
-          status: 503,
-          headers: { "content-type": "text/plain" },
-        });
-      const id = randomUUID();
-      const body =
-        request.method === "GET" || request.method === "HEAD" ? "" : await request.text();
-      const relayed = {
-        method: request.method,
-        url: request.url,
-        headers: [...request.headers],
-        ...(body !== "" ? { body } : {}),
-      };
-      const answered = new Promise((resolve) => {
-        waiting.set(id, resolve);
-        setTimeout(() => {
-          if (waiting.delete(id)) resolve(undefined);
-        }, RELAY_TIMEOUT).unref();
-      });
-      page.send({ id, request: relayed });
-      const response = await answered;
-      if (!response)
-        return new Response("the page did not answer in time", {
-          status: 504,
-          headers: { "content-type": "text/plain" },
-        });
-      const empty = response.status === 202 || response.status === 204;
-      return new Response(empty && response.body === "" ? null : response.body, {
-        status: response.status,
-        headers: response.headers,
-      });
-    },
-    close() {
-      for (const page of pages.splice(0)) page.close();
-    },
-  };
-}
-
+// A page's answer to a relayed request, or (`/received`) its acknowledgement of a ping or a
+// request (scripts/relay.mjs).
+const ENDPOINT_ANSWER = /^\/_launch\/endpoints\/([^/]+)(\/received)?$/;
 /**
  * The endpoints' share of a server host's requests: the host's own documents, the relayed
  * endpoints and the relay's own paths. Undefined for any other request. Same guards as the
@@ -602,7 +516,10 @@ async function answerEndpoints(request, { mode, peerId, relay, bindings }) {
   if (fromElsewhere(request)) return refusedElsewhere();
   if (simplePost(request)) return refusedSimple();
   if (pathname === ENDPOINTS_STREAM) return relay.stream();
-  if (answering) return relay.answer(decodeURIComponent(answering[1]), request);
+  if (answering) {
+    const id = decodeURIComponent(answering[1]);
+    return answering[2] ? relay.received(id) : relay.answer(id, request);
+  }
   if (route.kind === "host" || route.kind === "openapi") return ownDocument(route, mode, bindings);
   return relay.relay(request);
 }
@@ -1106,6 +1023,21 @@ export async function launch(mode, options = {}) {
     const stopWorkers = async () => {
       for (const w of workers.values()) await w.close();
     };
+    // A server half this launch cannot reach: 503 when disabled, 404 when it does not hold it.
+    const unavailable = (id) => {
+      const worker = workers.get(id);
+      if (worker && disabled.has(id))
+        return new Response(`fragment "${id}" is disabled`, {
+          status: 503,
+          headers: { "content-type": "text/plain" },
+        });
+      if (!worker)
+        return new Response(`no fragment "${id}" on this host`, {
+          status: 404,
+          headers: { "content-type": "text/plain" },
+        });
+      return undefined;
+    };
     let server;
     const relay = createRelay();
     try {
@@ -1118,6 +1050,26 @@ export async function launch(mode, options = {}) {
           versions: true,
           ...(RUNTIME_MIGRATIONS[mode] ? { classMigrations: RUNTIME_MIGRATIONS[mode] } : {}),
           ...(peerId ? { peerId } : {}),
+        },
+        // A WebSocket to a server half (statewalker-platform#121), from this app's pages only, with
+        // the checks of a forwarded request: a socket opened to its dev server, carrying the
+        // launch's secret, bridged to the page's. 503 for a disabled fragment, 404 for one it does
+        // not hold, as for requests.
+        upgrade: async (request, raw) => {
+          const url = new URL(request.url);
+          const target = fragmentOf(url.pathname, peerId);
+          if (!target) return false;
+          const origin = request.headers.get("origin");
+          if (fromElsewhere(request) || (origin !== null && origin !== `http://${url.host}`))
+            return bridgeUpgrade(raw, refusedElsewhere());
+          const refused = unavailable(target.id);
+          if (refused) return bridgeUpgrade(raw, refused);
+          const worker = workers.get(target.id);
+          return bridgeToUpstream(
+            raw,
+            `${worker.base.replace(/^http/, "ws")}${target.path}${url.search}`,
+            { headers: { "x-launch-secret": secret } },
+          );
         },
         handle: async (request) => {
           const endpoint = await answerEndpoints(request, { mode, peerId, relay, bindings: [] });
@@ -1132,17 +1084,9 @@ export async function launch(mode, options = {}) {
           if (!target) return undefined;
           if (fromElsewhere(request)) return refusedElsewhere();
           if (simplePost(request)) return refusedSimple();
+          const refused = unavailable(target.id);
+          if (refused) return refused;
           const worker = workers.get(target.id);
-          if (worker && disabled.has(target.id))
-            return new Response(`fragment "${target.id}" is disabled`, {
-              status: 503,
-              headers: { "content-type": "text/plain" },
-            });
-          if (!worker)
-            return new Response(`no fragment "${target.id}" on this host`, {
-              status: 404,
-              headers: { "content-type": "text/plain" },
-            });
           // Hop-by-hop headers are this connection's, not the next one's (fetch refuses some).
           const forwarded = new Headers(request.headers);
           for (const name of HOP_BY_HOP) forwarded.delete(name);

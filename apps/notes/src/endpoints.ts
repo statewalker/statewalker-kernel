@@ -110,8 +110,9 @@ export function serveOverServiceWorker(
 }
 
 /**
- * Serve the requests the page's server relays (launch configurations `node` and `wrangler`):
- * an event stream of `{ id, request }`, each answer posted back. Returns the disposer.
+ * Serve the requests the page's server relays (launch configurations `node`, `wrangler` and
+ * `celld`): an event stream of `{ id, request }` and of pings `{ id, ping }`, each event
+ * acknowledged on receipt and each answer posted back (scripts/relay.mjs). Returns the disposer.
  */
 export function serveOverLaunchServer(
   base: URL,
@@ -123,15 +124,23 @@ export function serveOverLaunchServer(
     opened = resolve;
   });
   source.addEventListener("open", () => opened());
+  const post = (path: string, body: unknown) =>
+    fetch(new URL(`_launch/endpoints/${path}`, base), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
   source.addEventListener("message", (event) => {
-    const { id, request } = JSON.parse(event.data) as { id: string; request: RelayedRequest };
-    void answer(request).then((response) =>
-      fetch(new URL(`_launch/endpoints/${encodeURIComponent(id)}`, base), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(response),
-      }),
-    );
+    const { id, request } = JSON.parse(event.data) as {
+      id: string;
+      ping?: true;
+      request?: RelayedRequest;
+    };
+    // Every event acknowledged as it arrives (statewalker-platform#134): the server drops a page
+    // that stops acknowledging its pings, and does not send again a request this page received.
+    void post(`${encodeURIComponent(id)}/received`, {}).catch(() => {});
+    if (!request) return;
+    void answer(request).then((response) => post(encodeURIComponent(id), response));
   });
   return { connected: () => open, close: () => source.close() };
 }

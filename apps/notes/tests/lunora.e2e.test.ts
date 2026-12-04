@@ -1,5 +1,6 @@
 // Seam 2 (statewalker/statewalker-root#532, step 2): Lunora's todo-app as a fragment
-// (fragments/lunora-todos), on CellB in the browser and on Node (which run: tests/runtimes.ts).
+// (fragments/lunora-todos), on CellB in the browser and on Node, and under wrangler and celld (which
+// run: tests/runtimes.ts).
 // The user installs it from the catalog through the consent screen. Its view renders the todos with
 // Lunora's React client against /fragments/org.statewalker.lunora-todos, and a todo added in one
 // tab shows in a second tab live, over a WebSocket through the fragment DO to Lunora's ShardDO. A
@@ -10,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
 import { type Launched, launch } from "../scripts/launch.mjs";
 import { runtimes } from "./runtimes.js";
 
@@ -118,10 +120,31 @@ async function reinstall(page: Page) {
   await waitActive(page);
 }
 
-const LUNORA_RUNTIMES = runtimes(["browser", "node"] as const);
-// wrangler and celld do not forward WebSocket upgrades yet: this file covers browser and node only.
-if (LUNORA_RUNTIMES.length === 0)
-  it.skip("lunora-todos: covered on browser and node, none in this run");
+/**
+ * A WebSocket upgrade from this process: the status it is refused with, or 101 (then closed).
+ * `headers` as another site's page would send them, or none.
+ */
+function upgrade(url: string, headers: Record<string, string> = {}) {
+  return new Promise<number>((resolve, reject) => {
+    const ws = new WebSocket(url, { headers });
+    ws.once("open", () => {
+      ws.close();
+      resolve(101);
+    });
+    ws.once("unexpected-response", (_req, res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    ws.once("error", reject);
+  });
+}
+const socketUrl = (app: Launched, id = TODOS) =>
+  `${app.url.replace(/^http/, "ws")}fragments/${id}/_lunora/ws`;
+
+// Under wrangler and celld the app's server bridges the upgrade to the server half's dev server
+// (statewalker/statewalker-platform#121).
+const LUNORA_RUNTIMES = runtimes(["browser", "node", "wrangler", "celld"] as const);
+if (LUNORA_RUNTIMES.length === 0) it.skip("lunora-todos: no runtime in this run");
 for (const mode of LUNORA_RUNTIMES) {
   describe(`lunora-todos on ${mode}`, () => {
     let app: Launched;
@@ -209,6 +232,8 @@ for (const mode of LUNORA_RUNTIMES) {
         const res = await rpc(first, "todos:add", { text: `while disabled ${i}` });
         expect(res.status, res.text).toBe(503);
       }
+      // A socket too (the server hosts: in the browser the ServiceWorker takes it).
+      if (mode !== "browser") expect(await upgrade(socketUrl(app))).toBe(503);
       if (mode === "browser") {
         await first.evaluate(async (id) => {
           await window.platform.kernel.enable(id);
@@ -219,6 +244,26 @@ for (const mode of LUNORA_RUNTIMES) {
       // Nothing the 503s carried reached the DO.
       expect(await listed(first)).toEqual(before);
     }, 120_000);
+
+    it.skipIf(mode === "browser")(
+      "refuses an upgrade from another site (403) and to a fragment it does not hold (404); a Worker's own port refuses one without the launch's secret",
+      async () => {
+        const url = socketUrl(app);
+        expect(
+          await upgrade(url, { origin: "http://evil.example", "sec-fetch-site": "cross-site" }),
+        ).toBe(403);
+        expect(await upgrade(url, { origin: "http://evil.example" })).toBe(403);
+        expect(await upgrade(socketUrl(app, "org.example.nope"))).toBe(404);
+        const worker = app.workerBases?.().get(TODOS);
+        if (mode === "wrangler" || mode === "celld") {
+          expect(worker).toBeDefined();
+          expect(
+            await upgrade(`${worker?.replace(/^http/, "ws")}/fragments/${TODOS}/_lunora/ws`),
+          ).toBe(403);
+        }
+      },
+      60_000,
+    );
 
     it("keeps its data over a removal, and deletes it with 'remove with data'", async () => {
       expect(await listed(first)).toHaveLength(2);
