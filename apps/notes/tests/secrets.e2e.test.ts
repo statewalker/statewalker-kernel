@@ -25,9 +25,11 @@ const DIST = join(ROOT, "dist");
 const NOTES = "org.statewalker.notes";
 const EXPORT = "org.statewalker.notes-export";
 const NAME = "EXPORT_SIGNING_KEY";
-// Test values, not shaped like any real key (secret scanners flag those).
-const KEY = "plain-test-signing-key";
-const OTHER_KEY = "another-plain-test-key";
+// Test values, not shaped like any real key (secret scanners flag those). Joined at run time, so
+// the test's own source (which vitest caches in a temporary folder) never holds them: the search
+// for them on disk finds only what the launch wrote.
+const KEY = ["plain", "test", "signing", "key"].join("-");
+const OTHER_KEY = ["another", "plain", "test", "key"].join("-");
 const PASSWORD = "a long test password";
 
 let browser: Browser;
@@ -454,6 +456,33 @@ for (const mode of RUNTIMES) {
         await app.setSecrets?.(EXPORT, {});
       }, 60_000);
     }
+
+    if (mode === "node")
+      it("a fragment that leaves and is installed here again by a Move keeps its secrets", async () => {
+        // The page sent the key once; a Move away and back does not make it send again.
+        await app.setSecrets?.(EXPORT, { [NAME]: KEY });
+        await exportUntil(app, (m) => m.signature !== undefined);
+        const step = async (action: string, body: unknown = {}) => {
+          const res = await fetch(`${app.url}_launch/fragments/${EXPORT}/${action}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          expect(res.status, `${action}: ${await res.clone().text()}`).toBe(200);
+          return res.json();
+        };
+        await step("disable");
+        await step("data/delete");
+        const host = (await (await fetch(`${app.url}_launch/host.json`)).json()) as {
+          offered: Record<string, string>;
+        };
+        const version = host.offered[EXPORT];
+        await step("install", { version });
+        await step("enable");
+        const made = await exportUntil(app, () => true);
+        expect(made.signature).toBe(hmac(KEY, made.text));
+        await app.setSecrets?.(EXPORT, {});
+      }, 60_000);
 
     if (mode === "node")
       it("after an upgrade, new secrets reload the version swapped in", async () => {

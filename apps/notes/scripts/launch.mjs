@@ -1039,7 +1039,14 @@ export async function launch(mode, options = {}) {
         if (placement) {
           if (simplePost(request)) return refusedSimple();
           return withCors(
-            await answerPlacement(request, placement, { host, offered, serial, dataDir: data }),
+            await answerPlacement(request, placement, {
+              host,
+              offered,
+              serial,
+              dataDir: data,
+              // Added back by a Move, a server half keeps the secrets the page sent (#103).
+              project: (id, dir) => secrets.project(id, dir),
+            }),
             origin,
           );
         }
