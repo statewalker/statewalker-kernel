@@ -57,7 +57,12 @@ import {
   RUNTIME_MIGRATIONS,
   unsupportedMigrations,
 } from "./dev-migrations.mjs";
-import { answerPlacement, placementOf, readPlacementRecord } from "./placement.mjs";
+import {
+  answerPlacement,
+  placementOf,
+  readPlacementRecord,
+  refusePlacement,
+} from "./placement.mjs";
 import { createRelay } from "./relay.mjs";
 import { serveStatic } from "./static-server.mjs";
 import { bridgeToUpstream, bridgeUpgrade } from "./ws-bridge.mjs";
@@ -1079,6 +1084,9 @@ export async function launch(mode, options = {}) {
             return answerRemoveData(request, removing, (id) => fragments.has(id), removeData);
           const swapping = versionRequestOf(request);
           if (swapping !== undefined) return answerVersion(request, swapping, swap);
+          // No Move to or from this host (statewalker/statewalker-platform#112): said, not a 404.
+          const placement = placementOf(request);
+          if (placement) return refusePlacement(request, placement, mode);
           const url = new URL(request.url);
           const target = fragmentOf(url.pathname, peerId);
           if (!target) return undefined;
