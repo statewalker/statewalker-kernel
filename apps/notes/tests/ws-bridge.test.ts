@@ -136,6 +136,9 @@ function client(url: string, options: { protocols?: string[]; headers?: Record<s
 const next = <T>(emitter: WebSocket, event: string) =>
   new Promise<T>((resolve) => emitter.once(event, (...args: unknown[]) => resolve(args as T)));
 
+/** A valid handshake key (16 bytes, base64), made here rather than written out. */
+const KEY = Buffer.from("a sample nonce!!").toString("base64");
+
 describe("the wrangler and celld launches' upgrade path", () => {
   const SECRET = "the-launch-secret";
   const cleanup: (() => Promise<void>)[] = [];
@@ -244,7 +247,7 @@ describe("the wrangler and celld launches' upgrade path", () => {
     const app = await serve(upstream.base);
     await raw(
       app.url,
-      "GET /fragments/x/ws HTTP/1.1\r\nHost: [bad\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+      `GET /fragments/x/ws HTTP/1.1\r\nHost: [bad\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${KEY}\r\n\r\n`,
     );
     expect((await fetch(app.url)).status).toBe(404);
     expect(upstream.handshakes).toHaveLength(0);
